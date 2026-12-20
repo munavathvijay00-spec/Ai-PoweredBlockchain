@@ -20,11 +20,25 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const [layout,setLayout]=useState(null),[selected,setSelected]=useState(''),[selectedEdge,setSelectedEdge]=useState(null),[search,setSearch]=useState(''),[asset,setAsset]=useState('ALL'),[error,setError]=useState(''),[balance,setBalance]=useState(null),[loading,setLoading]=useState(false),[isolate,setIsolate]=useState(false);
  const [direction,setDirection]=useState('all');
  const [page,setPage]=useState(0);
+ const [blockCursor,setBlockCursor]=useState(null);
  const root=norm(rootAddress);
  const edges=useMemo(()=>transactions.filter(tx=>tx.from_address&&tx.to_address&&tx.hash).map((tx,i)=>({id:tx.hash+'-'+i,from:norm(tx.from_address),to:norm(tx.to_address),asset:String(tx.asset||'ETH').toUpperCase(),tx})),[transactions]);
  const addresses=useMemo(()=>[...new Set([...edges.flatMap(e=>[e.from,e.to]),...(root?[root]:[])])],[edges,root]);
  const assets=useMemo(()=>['ALL',...[...new Set(edges.map(e=>e.asset))].sort()],[edges]);
- const scoped=useMemo(()=>edges.filter(e=>(asset==='ALL'||e.asset===asset)&&(!isolate||!selected||e.from===selected||e.to===selected)),[edges,asset,isolate,selected]);
+ const blocks=useMemo(()=>[...new Set(edges.map(edge=>{
+   const value=edge.tx.block_number ?? edge.tx.block_number_hex;
+   return value == null ? null : Number(value);
+ }).filter(value=>value!==null && Number.isSafeInteger(value) && value>=0))].sort((a,b)=>a-b),[edges]);
+ const cursor=blockCursor===null ? null : Math.min(blockCursor,blocks.length-1);
+ const scoped=useMemo(()=>edges.filter(edge=>{
+   if(asset!=='ALL' && edge.asset!==asset) return false;
+   if(isolate && selected && edge.from!==selected && edge.to!==selected) return false;
+   if(cursor!==null){
+     const value=edge.tx.block_number ?? edge.tx.block_number_hex;
+     if(value==null || cursor<0 || Number(value)>blocks[cursor]) return false;
+   }
+   return true;
+ }),[edges,asset,isolate,selected,cursor,blocks]);
  const visibleSet=useMemo(()=>new Set([...scoped.flatMap(e=>[e.from,e.to]),root]),[scoped,root]);
  const importantLabels=useMemo(()=>{const counts=new Map();for(const edge of edges){counts.set(edge.from,(counts.get(edge.from)||0)+1);counts.set(edge.to,(counts.get(edge.to)||0)+1);}return [...new Set([root,selected,...[...counts].sort((a,b)=>b[1]-a[1]).slice(0,6).map(x=>x[0])])].filter(Boolean).slice(0,8);},[edges,root,selected]);
  const addressesKey=addresses.join(',');
@@ -139,6 +153,20 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const metrics=useMemo(()=>({incoming:edges.filter(e=>e.to===selected).length,outgoing:edges.filter(e=>e.from===selected).length,peers:new Set(edges.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[edges,selected]);
  return <section className="overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]">
   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{addresses.length} wallets · {scoped.length} observed transfers · layout computed off-thread</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause flow':'Animate flow'}</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  {blocks.length>0 && <div className="border-b border-slate-700 bg-cyan-400/[0.04] p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className="eyebrow text-cyan-300">Block playback</p>
+        <p className="mt-1 text-sm text-slate-200">{cursor===null?'All loaded blocks':`Through block ${blocks[cursor]?.toLocaleString() ?? '—'}`}</p>
+      </div>
+      <button type="button" className="secondary-button" onClick={()=>setBlockCursor(cursor===null?0:null)}>{cursor===null?'Start playback':'Show all blocks'}</button>
+    </div>
+    {cursor!==null && <div className="mt-3 flex items-center gap-3">
+      <button type="button" className="secondary-button" disabled={cursor<=0} onClick={()=>setBlockCursor(cursor-1)}>Previous block</button>
+      <input type="range" aria-label="Playback block" min="0" max={Math.max(0,blocks.length-1)} value={cursor} onChange={event=>setBlockCursor(Number(event.target.value))} className="min-w-0 flex-1"/>
+      <button type="button" className="secondary-button" disabled={cursor>=blocks.length-1} onClick={()=>setBlockCursor(cursor+1)}>Next block</button>
+    </div>}
+    {cursor!==null && <p className="mt-2 text-xs text-slate-400">Transfers without a block number are hidden during playback.</p>}
+  </div>}
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
   {error && <div className="p-4">
     <h3 className="text-lg font-semibold text-white">Transfer evidence</h3>

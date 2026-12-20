@@ -27,23 +27,24 @@ class TestRiskScorer:
         assert result['score'] == 100
         assert any('blacklist' in f['factor'] for f in result['factors'])
 
-    async def test_large_transaction_adds_20(self, sample_tx):
-        """Large tx value adds 20 points."""
-        result = await self.scorer.score_transaction(
-            tx=sample_tx,
-            address_history=[],
-            is_blacklisted=False,
-        )
-        # sample_tx has 10 ETH, threshold is 10 → not strictly greater
-        # Change to make it clearly large
-        sample_tx['value'] = 100 * 10**18
-        result = await self.scorer.score_transaction(
-            tx=sample_tx,
-            address_history=[],
-            is_blacklisted=False,
-        )
-        assert result['score'] >= 20
-        assert any('large_transaction' in f['factor'] for f in result['factors'])
+    @pytest.mark.parametrize("eth, tier", [
+        (1, "medium_transaction"), (10, "notable_transaction"),
+        (100, "large_transaction"), (1000, "whale_transaction"),
+    ])
+    async def test_size_alone_stays_below_review(self, eth, tier):
+        result = await self.scorer.score_transaction({"value": eth * 10**18}, [])
+        assert result["score"] == 10
+        assert result["factors"][0]["factor"] == tier
+        assert result["factors"][0]["points"] == 10
+
+    async def test_history_is_relative_to_transaction_time(self):
+        from datetime import datetime, timedelta, timezone
+        when = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        tx = {"value": 10**19, "timestamp": when}
+        for minutes, expected in [(-120, 10), (1, 10), (-1, 45)]:
+            history = [{"timestamp": when + timedelta(minutes=minutes), "value": 1}] * 20
+            result = await self.scorer.score_transaction(tx, history)
+            assert result["score"] == expected
 
     async def test_zero_value_is_context_not_risk(self, sample_tx):
         """Zero native ETH alone is not evidence of risky behavior."""

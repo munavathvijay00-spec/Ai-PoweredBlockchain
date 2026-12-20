@@ -41,38 +41,23 @@ class RiskScorer:
             return {"score": 100, "factors": factors}
 
         value_wei = int(tx.get("value", 0) or 0)
-        value_eth = value_wei / 10**18
-        if value_eth >= 1000:
-            score += 40
-            factors.append({
-                "factor": "whale_transaction", "points": 40,
-                "reason": f"{value_eth:,.4f} ETH transfer — whale amount tier",
-                "observed_value_wei": str(value_wei),
-            })
-        elif value_eth >= 100:
-            score += 30
-            factors.append({
-                "factor": "large_transaction", "points": 30,
-                "reason": f"{value_eth:,.4f} ETH transfer — large amount tier",
-                "observed_value_wei": str(value_wei),
-            })
-        elif value_eth >= 10:
-            score += 20
-            factors.append({
-                "factor": "notable_transaction", "points": 20,
-                "reason": f"{value_eth:,.4f} ETH transfer — notable amount tier",
-                "observed_value_wei": str(value_wei),
-            })
-        elif value_eth >= 1:
-            score += 10
-            factors.append({
-                "factor": "medium_transaction", "points": 10,
-                "reason": f"{value_eth:,.4f} ETH transfer",
-                "observed_value_wei": str(value_wei),
-            })
+        # Amount is context. Preserve the tier for analysts without letting
+        # size alone cross the default review threshold of 20.
+        for threshold, tier in (
+            (1000, "whale_transaction"), (100, "large_transaction"),
+            (10, "notable_transaction"), (1, "medium_transaction"),
+        ):
+            if value_wei >= threshold * 10**18:
+                score += 10
+                factors.append({
+                    "factor": tier, "points": 10,
+                    "reason": f"{value_wei / 10**18:,.4f} ETH transfer — amount context only",
+                    "observed_value_wei": str(value_wei),
+                })
+                break
 
-        recent = self._recent(address_history)
-        if self._detect_bursty(recent):
+        recent = self._recent(address_history, tx.get("timestamp"))
+        if len(recent) > self.bursty_threshold:
             score += 25
             factors.append({
                 "factor": "bursty_activity",
@@ -112,7 +97,7 @@ class RiskScorer:
             })
 
         outgoing_history = [
-            h for h in address_history
+            h for h in recent
             if h.get("direction") in (None, "outgoing")
         ]
         if outgoing_history:
@@ -141,10 +126,12 @@ class RiskScorer:
 
         return {"score": min(score, 100), "factors": factors}
 
-    def _recent(self, history: List[Dict]) -> List[Dict]:
+    def _recent(self, history: List[Dict], as_of=None) -> List[Dict]:
         if not history:
             return []
-        now = datetime.now(timezone.utc)
+        now = as_of if isinstance(as_of, datetime) else datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         window_start = now - self.bursty_window
         recent = []
         for item in history:
@@ -155,8 +142,8 @@ class RiskScorer:
                 continue
             if timestamp.tzinfo is None:
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
-            if timestamp >= window_start:
-                recent.append(item)
+            if window_start <= timestamp <= now:
+                recent.append({**item, "timestamp": timestamp})
         return recent
 
     def _detect_bursty(self, history: List[Dict]) -> bool:

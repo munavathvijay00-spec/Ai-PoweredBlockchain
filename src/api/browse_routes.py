@@ -119,9 +119,7 @@ async def _query_clusters(repo: TransactionRepository, *, search=None, min_risk=
     rows = await repo.db.fetch(f"""
         WITH filtered AS (
             SELECT t.id, t.hash, t.from_address_id, t.to_address_id,
-                   a_from.address AS from_address, a_to.address AS to_address,
-                   t.value, t.block_number, t.timestamp, t.risk_score,
-                   t.risk_factors, t.ai_explanation
+                   t.block_number, t.timestamp, t.risk_score
             FROM transactions t
             JOIN addresses a_from ON t.from_address_id = a_from.id
             JOIN addresses a_to ON t.to_address_id = a_to.id
@@ -137,6 +135,7 @@ async def _query_clusters(repo: TransactionRepository, *, search=None, min_risk=
         ),
         stats AS (
             SELECT from_address_id, to_address_id,
+                   MAX(id) FILTER (WHERE cluster_rank = 1) AS representative_id,
                    COUNT(*) AS cluster_count,
                    MIN(timestamp) AS oldest_timestamp,
                    MAX(timestamp) AS newest_timestamp,
@@ -146,18 +145,29 @@ async def _query_clusters(repo: TransactionRepository, *, search=None, min_risk=
             FROM ranked
             GROUP BY from_address_id, to_address_id
         )
-        SELECT ranked.id AS representative_id, ranked.hash, ranked.from_address, ranked.to_address,
+        SELECT COUNT(*) OVER () AS queue_total, stats.representative_id,
+               ranked.hash, sender.address AS from_address, recipient.address AS to_address,
                ranked.value, ranked.block_number, ranked.timestamp, ranked.risk_score,
                ranked.risk_factors, ranked.ai_explanation,
                stats.cluster_count, stats.oldest_timestamp, stats.newest_timestamp,
                stats.cluster_blocks, stats.cluster_hashes
-        FROM ranked
-        JOIN stats USING (from_address_id, to_address_id)
-        WHERE ranked.cluster_rank = 1
+        FROM stats
+        JOIN transactions ranked ON ranked.id = stats.representative_id
+        JOIN addresses sender ON sender.id = stats.from_address_id
+        JOIN addresses recipient ON recipient.id = stats.to_address_id
         ORDER BY {order_sql}
         LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}
     """, *args, limit, offset)
 
+    if rows:
+        # The window sees one representative per pair before LIMIT/OFFSET.
+        page = [dict(row) for row in rows]
+        total = int(page[0]["queue_total"])
+        for row in page:
+            del row["queue_total"]
+        return page, total
+
+    # An out-of-range page has no row to carry the window count.
     total = await repo.db.fetchval(f"""
         SELECT COUNT(*) FROM (
             SELECT t.from_address_id, t.to_address_id
@@ -209,22 +219,21 @@ async def transaction_browser(
 ):
     where_sql, where_args = _where(search, min_risk, max_risk, min_value_eth, max_value_eth)
     async with repo.db.transaction(isolation="repeatable_read", readonly=True):
-        aggregate = await _aggregate_population(repo, where_sql, where_args)
-        transaction_total = int(aggregate.get("total") or 0)
-
         if clustered:
+            aggregate = await _aggregate_population(repo, where_sql, where_args)
             rows, queue_total = await _query_clusters(
                 repo, search=search, min_risk=min_risk, max_risk=max_risk,
                 min_value_eth=min_value_eth, max_value_eth=max_value_eth,
                 limit=limit, offset=offset, sort=sort,
             )
         else:
-            rows, _ = await _query_population(
+            rows, aggregate = await _query_population(
                 repo, search=search, min_risk=min_risk, max_risk=max_risk,
                 min_value_eth=min_value_eth, max_value_eth=max_value_eth,
                 limit=limit, offset=offset, sort=sort,
             )
-            queue_total = transaction_total
+            queue_total = int(aggregate.get("total") or 0)
+        transaction_total = int(aggregate.get("total") or 0)
 
     matches = await _load_entity_matches(repo, rows)
     formatted = [_decorate_row(row, matches, clustered) for row in rows]

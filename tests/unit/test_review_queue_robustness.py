@@ -22,7 +22,7 @@ async def test_cluster_query_collapses_sender_recipient_pairs_before_pagination(
     args = db.fetch.await_args.args[1:]
     assert "GROUP BY from_address_id, to_address_id" in sql
     assert "ROW_NUMBER() OVER" in sql
-    assert "WHERE ranked.cluster_rank = 1" in sql
+    assert "MAX(id) FILTER (WHERE cluster_rank = 1)" in sql
     assert "ARRAY_AGG(hash ORDER BY timestamp DESC, id DESC)" in sql
     assert "COUNT(DISTINCT block_number) AS cluster_blocks" in sql
     assert "COUNT(DISTINCT block_number) OVER" not in sql

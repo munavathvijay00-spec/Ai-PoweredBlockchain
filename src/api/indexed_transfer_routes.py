@@ -255,6 +255,49 @@ async def wallet_indexed_transfers(
     }
 
 
+def _event_key(row):
+    if row.get("unique_id"):
+        return row.get("hash"), row["unique_id"]
+    return tuple(str(row.get(k)) for k in (
+        "hash", "category", "from_address", "to_address", "token_id",
+        "raw_contract", "erc1155_metadata", "value"))
+
+
+async def _history(address, first, budget=3):
+    """Follow only unfinished directions. Never discard a usable page on timeout."""
+    result = dict(first, pages_loaded=1, history_interrupted=False)
+    events = {_event_key(t): t for t in first["transfers"]}
+    directions = ("outgoing", "incoming")
+    used = set()
+    deadline = monotonic() + budget
+    for _ in range(2):
+        cursors = [result.get(d + "_next_page_key") for d in directions]
+        if not any(cursors):
+            break
+        if any(c and (not isinstance(c, str) or len(c) > 2048 or (d, c) in used)
+               for d, c in zip(directions, cursors)):
+            result["history_interrupted"] = True
+            break
+        used.update((d, c) for d, c in zip(directions, cursors) if c)
+        out, inc = cursors
+        try:
+            page = await asyncio.wait_for(
+                wallet_indexed_transfers(address, 50, out, inc, bool(out), bool(inc), True, True),
+                timeout=max(0, deadline - monotonic()))
+        except (HTTPException, asyncio.TimeoutError):
+            result["history_interrupted"] = True
+            break
+        result["pages_loaded"] += 1
+        for event in page["transfers"]:
+            events.setdefault(_event_key(event), event)
+        for d in directions:
+            key = d + "_next_page_key"
+            result[key] = page.get(key)
+            result[d + "_has_more"] = bool(result[key])
+    result.update(transfers=list(events.values()), returned=len(events))
+    return result
+
+
 _samples = OrderedDict()
 _sample_locks = [asyncio.Lock() for _ in range(32)]
 
@@ -269,8 +312,10 @@ async def indexed_sample(address, count=50, outgoing=None, incoming=None,
         cached = _samples.get(key)
         if cached and cached[0] > monotonic():
             return cached[1]
+        start = monotonic()
         result = await wallet_indexed_transfers(key, 50, None, None, True, True, True, True)
-        _samples[key] = (monotonic() + 45, result)
+        result = await _history(key, result, min(3, 7 - (monotonic() - start)))
+        _samples[key] = (monotonic() + (10 if result["history_interrupted"] else 45), result)
         _samples.move_to_end(key)
         if not result["transfers"]:
             _samples.pop(key, None)
@@ -288,9 +333,11 @@ async def wallet_indexed_graph(
     include_internal: bool = Query(True),
     include_nfts: bool = Query(True),
     repo: TransactionRepository = Depends(get_transaction_repo),
+    history: bool = Query(False),
 ):
     """One-hop, evidence-backed graph enriched only with verified stored entity rows."""
-    result = await indexed_sample(
+    loader = indexed_sample if history is True else wallet_indexed_transfers
+    result = await loader(
         address,
         per_direction,
         outgoing_page_key,
@@ -350,6 +397,8 @@ async def wallet_indexed_graph(
         },
         "historical_completeness": False,
         "scope": result["coverage"],
+        "pages_loaded": result.get("pages_loaded", 1),
+        "history_interrupted": result.get("history_interrupted", False),
         "provenance_warning": "Transfer edges establish recorded movements, not common ownership, laundering, beneficial ownership, or final destination.",
     }
 

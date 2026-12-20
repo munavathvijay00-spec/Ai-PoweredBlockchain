@@ -120,6 +120,28 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         if unknown:
             reasons.append(f"{prefix}_unknown_refs:" + ",".join(sorted(unknown)))
             continue
+        cited = [f for f in contract["findings"] if f["finding_id"] in normalized]
+        if len(cited) != 1:
+            reasons.append(f"{prefix}_mixed_findings")
+            continue
+        finding = cited[0]
+        counts = finding.get("details") or {}
+        required = {"fan_in": "unique_senders", "fan_out": "unique_recipients",
+                    "repeated_pair": "transaction_count", "rapid_forwarding": "window_minutes",
+                    "observed_return": "elapsed_seconds", "branch_reconvergence": "branch_count"}
+        metric = required.get(finding.get("code"))
+        if metric in counts and str(counts[metric]) not in _numbers(text):
+            reasons.append(f"{prefix}_missing_metric")
+        units = {"transaction_count": r"transactions?", "unique_senders": r"senders?|sources?|addresses|peers?",
+                 "unique_recipients": r"recipients?|destinations?|addresses|peers?",
+                 "window_minutes": r"minutes?|mins?", "elapsed_seconds": r"seconds?|secs?",
+                 "branch_count": r"branches|paths|recipients"}
+        if metric in counts:
+            number = re.escape(str(counts[metric]))
+            if not re.search(rf"\b{number}\s+(?:(?:unique|distinct|different|observed|direct|separate|active|individual|first-hop)\s+)*(?:{units[metric]})\b", text, re.I):
+                reasons.append(f"{prefix}_wrong_unit")
+        if re.search(r"\b(?:proven|obviously|definitely|clearly|always|never|all time|legitimate|illegal)\b", text, re.I):
+            reasons.append(f"{prefix}_unsupported_certainty")
         support = _support_text(contract, normalized)
         if re.search(r"0x[a-fA-F0-9]{6,}|https?://", text):
             reasons.append(f"{prefix}_inline_identifier")
@@ -165,7 +187,12 @@ def _prompt(contract: dict[str, Any]) -> str:
     return """Explain the first observed pattern to a reader in plain English.
 Return only JSON with summary, claims and uncertainty. Summary must be an object
 with text and finding_ids (an array containing the first finding ID).
-Write one short sentence describing the direction of the observed transfers.
+For each statement cite exactly one finding. In plain language, explain why this
+pattern stands out in the sample and what evidence to check next. Use digits.
+Include the precise sender or recipient count for fan-in or fan-out, transaction
+count in distinct transactions for repeated pairs, the time window in minutes for
+forwarding, elapsed seconds for returns or branch count for reconvergence.
+Never describe a subset as the whole wallet history. Avoid speculating about motives.
 Use only numbers listed in that finding's counts. Do not total separate findings.
 Claims is an array of up to two more objects with text and finding_ids.
 Use [] if other findings repeat the same pattern. Put IDs only in finding_ids.

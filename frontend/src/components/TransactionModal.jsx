@@ -85,7 +85,7 @@ function EntityContext({ tx }) {
   </section>;
 }
 
-export default function TransactionModal({ tx, onClose }) {
+export default function TransactionModal({ tx, onClose, onInvestigate }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(null);
 
@@ -146,6 +146,13 @@ export default function TransactionModal({ tx, onClose }) {
         <EntityContext tx={tx} />
         <CopyField label="Transaction hash" value={tx.hash} />
         <div className="grid gap-4 md:grid-cols-2"><CopyField label="From" value={tx.from_address} /><CopyField label="To" value={tx.to_address} /></div>
+        {onInvestigate && <div className="flex flex-wrap gap-3">
+          {[['sender', tx.from_address], ['recipient', tx.to_address]].map(([role, address]) =>
+            /^0x[a-fA-F0-9]{40}$/.test(address || '') &&
+            <button key={role} type="button" className="primary-button"
+              onClick={() => onInvestigate(address)}>Investigate {role}</button>
+          )}
+        </div>}
         <div className="grid gap-4 sm:grid-cols-3"><section><div className="mb-2 text-sm uppercase tracking-wide text-slate-400">Value</div><div className="text-xl font-semibold text-white">{formatEth(tx)}</div></section><section><div className="mb-2 text-sm uppercase tracking-wide text-slate-400">Block</div><div className="text-lg font-semibold text-white">{Number(tx.block_number || 0).toLocaleString()}</div></section><section><div className="mb-2 text-sm uppercase tracking-wide text-slate-400">Timestamp</div><div className="text-sm text-slate-200">{utcLabel(tx.timestamp)}</div></section></div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#39475d] pt-4"><p className="text-xs text-slate-500">Evidence-grounded transaction details.</p><a href={`https://etherscan.io/tx/${tx.hash}`} target="_blank" rel="noopener noreferrer" className="text-sm text-sky-400 hover:text-sky-300">View full transaction on Etherscan ↗</a></div>
@@ -153,3 +160,4 @@ export default function TransactionModal({ tx, onClose }) {
     </div>
   </div>;
 }
+

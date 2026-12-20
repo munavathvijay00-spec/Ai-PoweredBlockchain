@@ -127,6 +127,29 @@ async def process_one_block(
         raw_txs = [dict(tx) for tx in block.get("transactions", [])]
         normalized = normalizer.normalize_batch(raw_txs, block)
         require_complete_normalization(raw_txs, normalized)
+        # Receipt failures abort the block so the checkpoint cannot advance
+        # with unverified execution results. Limit concurrent RPC requests.
+        import asyncio
+        semaphore = asyncio.Semaphore(8)
+
+        async def attach_receipt(tx):
+            async with semaphore:
+                receipt = await client.get_receipt(tx["hash"])
+            receipt_hash = normalizer._to_hex_string(receipt["transactionHash"])
+            receipt_block = normalizer._to_hex_string(receipt["blockHash"])
+            expected_block = normalizer._to_hex_string(block["hash"])
+            if receipt_hash.lower() != tx["hash"].lower() or receipt_block.lower() != expected_block.lower():
+                raise RuntimeError("Receipt does not match the canonical block snapshot")
+            status = receipt.get("status")
+            if status not in (0, 1):
+                raise RuntimeError("Receipt execution status unavailable")
+            tx["status"] = "succeeded" if status == 1 else "failed"
+            tx["gas_used"] = int(receipt["gasUsed"])
+
+        results = await asyncio.gather(*(attach_receipt(tx) for tx in normalized), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise RuntimeError("Incomplete receipt verification; refusing checkpoint") from result
 
         all_addresses = set()
         for tx in normalized:
@@ -265,3 +288,4 @@ async def run_once() -> Dict:
 if __name__ == "__main__":
     result = asyncio.run(run_once())
     print(f"\nSummary: {result}\n")
+

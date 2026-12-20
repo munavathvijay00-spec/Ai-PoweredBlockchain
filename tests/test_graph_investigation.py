@@ -27,13 +27,16 @@ def test_directed_paths_are_bounded_and_preserve_transaction_evidence():
         edge(b, c, "0x" + "c" * 64, "30", 70, 3),
     ]
 
+    for index, item in enumerate(edges, start=1):
+        item["block_number"] = index
+
     paths = _directed_paths(root, edges, max_depth=2)
     assert paths
     assert max(item["hop_count"] for item in paths) == 2
     second_hop = next(item for item in paths if item["hop_count"] == 2)
     assert second_hop["tx_hashes"] == ["0x" + "a" * 64, "0x" + "b" * 64]
     assert second_hop["addresses"] == [root, a, b]
-    assert second_hop["total_value_wei"] == "30"
+    assert second_hop["path_sum_value_wei"] == "30"
     assert second_hop["max_risk_score"] == 40
     assert second_hop["relationship"] == "observed_directed_path"
 
@@ -54,3 +57,4 @@ def test_graph_motifs_report_observed_structure_without_verdicts():
     assert motifs["fan_out"][0] == {"address": root, "edge_count": 3}
     assert {motifs["reciprocal_pairs"][0]["a"], motifs["reciprocal_pairs"][0]["b"]} == {root, a}
     assert "not fraud verdicts" in motifs["note"]
+

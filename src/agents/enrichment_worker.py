@@ -15,7 +15,8 @@ from typing import Any, Dict
 from loguru import logger
 
 from src.agents.ai_audit import provider_configuration, record_ai_run
-from src.agents.explainer import evidence_explanation, get_explainer
+from src.agents.explainer import evidence_explanation
+from src.agents.structured_grounding import structured_explain_with_audit
 from src.database.connection import close_db, get_db
 from src.database.repositories import AddressRepository, TransactionRepository
 from src.utils.config import get_settings
@@ -113,7 +114,7 @@ async def enrich_once(
             "reason": "no_unexplained_evidence_bearing_transactions",
         }
 
-    explainer = explainer or get_explainer()
+    explain = explainer.explain_with_audit if explainer else structured_explain_with_audit
     addresses = AddressRepository(db)
     repo = TransactionRepository(db, addresses)
     saved = 0
@@ -126,7 +127,7 @@ async def enrich_once(
         factors = _decode_factors(row.get("risk_factors"))
         tx = _tx_payload(row)
         baseline = evidence_explanation(tx, factors)
-        audit = await explainer.explain_with_audit(tx, factors)
+        audit = await explain(tx, factors)
         status = str(audit.get("status") or "unknown")
         status_counts[status] = status_counts.get(status, 0) + 1
 

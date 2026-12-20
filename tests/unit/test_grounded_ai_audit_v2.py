@@ -110,3 +110,30 @@ async def test_ai_quality_summary_does_not_call_grounding_rate_detection_accurac
     assert summary["grounding_acceptance_rate"] == pytest.approx(0.6)
     assert summary["structured_parse_rejections"] == 1
     assert "not transaction-detection accuracy" in summary["metric_scope"]
+
+
+@pytest.mark.asyncio
+async def test_ingestion_validates_structured_output_and_preserves_decimal_wei():
+    import json
+    from decimal import Decimal
+
+    tx = _tx()
+    tx["value"] = Decimal("2000000000000000001")
+    explainer = object.__new__(TransactionExplainer)
+    explainer.provider = "groq"
+    explainer.settings = SimpleNamespace(groq_api_key="mock")
+    explainer._semaphore = asyncio.Semaphore(1)
+    payload = {
+        "summary": {"text": "Deterministic risk score is 30 out of 100", "evidence_ids": ["E6"]},
+        "claims": [{"text": "Observed burst in retained evidence", "evidence_ids": ["E7"]}],
+        "uncertainty": "This is not proof of wrongdoing.",
+    }
+    explainer._call_groq = AsyncMock(return_value=json.dumps(payload))
+    result = await explainer.explain(tx, _factors())
+    assert result.startswith("Grounded AI explanation:")
+    assert "2000000000000000001" in explainer._call_groq.await_args.args[0]
+    payload["claims"][0]["text"] = "Sender controls the recipient"
+    explainer._call_groq.return_value = json.dumps(payload)
+    result = await explainer.explain(tx, _factors())
+    assert result.startswith("Evidence-based transaction review:")
+    assert "controls" not in result

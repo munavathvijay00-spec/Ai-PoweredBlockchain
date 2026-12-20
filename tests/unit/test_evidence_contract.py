@@ -165,3 +165,36 @@ def test_fenced_json_is_parsed_and_rendered_after_validation():
     assert "[E6]" in rendered
     assert "[E7]" in rendered
     assert "not proof of wrongdoing" in rendered
+
+
+def test_correct_numbers_and_citations_do_not_license_altered_facts():
+    for text, ref in [
+        ("Observed transaction value is 10 ETH", "E5"),
+        ("Observed recipient address is 0xfrom", "E3"),
+        ("Observed sender address is 0xdead", "E3"),
+        ("Rapid onward transfer was not observed", "E7"),
+    ]:
+        payload = {
+            "summary": _summary(),
+            "claims": [{"text": text, "evidence_ids": [ref]}],
+            "uncertainty": "This is not proof of wrongdoing.",
+        }
+        assert not validate_claims_payload(payload, _contract())["grounded"]
+
+
+def test_uncertainty_cannot_add_uncited_claims():
+    payload = {
+        "summary": _summary(), "claims": [],
+        "uncertainty": "This is not proof of wrongdoing. The recipient owns both wallets.",
+    }
+    assert not validate_claims_payload(payload, _contract())["grounded"]
+
+
+def test_stored_summary_must_match_current_score_and_factor():
+    from src.agents.evidence_contract import stored_explanation_matches
+
+    text = ("Grounded AI explanation: Deterministic risk score is 62 out of 100 [E6]. "
+            "Rapid onward transfer observed [E7]. This is not proof of wrongdoing.")
+    assert stored_explanation_matches(text, _contract())
+    assert not stored_explanation_matches(text.replace("62", "30"), _contract())
+    assert not stored_explanation_matches(text.replace("E7", "E8"), _contract())

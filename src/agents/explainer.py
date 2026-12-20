@@ -291,6 +291,13 @@ Return only the explanation text."""
             return api_key not in {"", "not-set", "none", "null", "placeholder", "changeme"}
         return False
 
+    async def explain(self, tx: Dict, factors: List[Dict]) -> str:
+        """Ingestion uses the same cited statements as the explanation API."""
+        from src.agents.structured_grounding import structured_explain_with_audit
+
+        audit = await structured_explain_with_audit(tx, factors, explainer=self)
+        return audit["explanation"]
+
     async def explain_with_audit(self, tx: Dict, factors: List[Dict]) -> Dict:
         baseline = evidence_explanation(tx, factors)
         provider = str(getattr(self, "provider", "disabled") or "disabled").lower()

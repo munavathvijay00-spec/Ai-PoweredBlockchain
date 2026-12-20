@@ -4,7 +4,7 @@ import { api } from '../api/client';
 const BubbleInvestigationGraph = lazy(() => import('./ScalableBubbleInvestigationGraph'));
 const normalized = value => String(value || '').toLowerCase();
 const short = value => value ? `${value.slice(0, 8)}…${value.slice(-5)}` : '—';
-const edgeKey = edge => [edge.tx_hash, normalized(edge.source), normalized(edge.target), edge.asset, edge.category, edge.value].join('|');
+const edgeKey = edge => edge.unique_id ? JSON.stringify([edge.tx_hash, edge.unique_id]) : [edge.raw_contract?.address, edge.token_id, edge.tx_hash, normalized(edge.source), normalized(edge.target), edge.asset, edge.category, edge.value].join('|');
 
 function ethFromWei(value) {
   try {
@@ -284,7 +284,12 @@ function ExplainableFindings({ fundFlow }) {
   </section>;
 }
 
-export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
+export default function UnifiedInvestigationGraph(props) {
+  // A pending expansion must never update a different wallet's graph.
+  return <WalletGraph key={normalized(props.wallet)} {...props} />;
+}
+
+function WalletGraph({ wallet, fundFlow, ai }) {
   const [graph, setGraph] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -314,6 +319,7 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
         // native graph may still contain relevant recent observations.
         setGraph(result);
       } catch (failure) {
+        if (cancelled) return;
         providerError = failure;
       }
       try {
@@ -338,8 +344,12 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
   const transactions = useMemo(() => {
     const records = [];
     const seen = new Set();
+    const indexed = new Set();
     const append = tx => {
-      const key = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value].join('|');
+      const identity = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value].join('|');
+      if (!tx.unique_id && indexed.has(identity)) return;
+      if (tx.unique_id) indexed.add(identity);
+      const key = tx.unique_id ? JSON.stringify([tx.hash, tx.unique_id]) : identity;
       if (!tx.hash || !tx.from_address || !tx.to_address || seen.has(key)) return;
       seen.add(key);
       records.push(tx);
@@ -350,7 +360,7 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
       to_address: edge.target,
       value: edge.value ?? edge.value_wei,
       unit: edge.value==null&&edge.value_wei!=null?'wei':undefined,
-      asset: edge.asset || 'ETH',
+      asset: edge.asset || (['external', 'internal'].includes(edge.category || 'external') ? 'ETH' : 'UNKNOWN'),
       category: edge.category || 'external',
       risk_score: edge.risk_score,
       block_number: edge.block_number ?? (edge.block_number_hex ? Number(edge.block_number_hex) : null),

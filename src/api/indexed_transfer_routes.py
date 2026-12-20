@@ -5,6 +5,7 @@ Not a complete wallet history. No fabricated events, no provenance inference.
 import asyncio
 from collections import OrderedDict
 from time import monotonic
+import math
 import re
 from urllib.parse import urlsplit
 
@@ -69,6 +70,23 @@ async def _transfer_page(
     result = data.get("result")
     if not isinstance(result, dict) or not isinstance(result.get("transfers"), list):
         raise HTTPException(status_code=502, detail="Unexpected transfer provider response")
+    # Reject corrupt pages before building keys or caching partial evidence.
+    for item in result["transfers"]:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=502, detail="Invalid provider transfer")
+        for field in ("uniqueId", "hash", "category", "from", "to", "asset", "blockNum"):
+            if item.get(field) is not None and not isinstance(item[field], str):
+                raise HTTPException(status_code=502, detail="Invalid provider transfer field")
+        for field in ("metadata", "rawContract"):
+            if item.get(field) is not None and not isinstance(item[field], dict):
+                raise HTTPException(status_code=502, detail="Invalid provider metadata")
+        for field in ("tokenId", "erc721TokenId", "value"):
+            if isinstance(item.get(field), (dict, list, bool)):
+                raise HTTPException(status_code=502, detail="Invalid provider amount")
+        if isinstance(item.get("value"), float) and not math.isfinite(item["value"]):
+            raise HTTPException(status_code=502, detail="Invalid provider amount")
+        if not re.fullmatch(r"0x[a-fA-F0-9]{64}", item.get("hash") or ""):
+            raise HTTPException(status_code=502, detail="Invalid provider transaction hash")
     return result
 
 
@@ -161,14 +179,14 @@ async def wallet_indexed_transfers(
             page_results = dict(zip(pending.keys(), pages))
             outgoing = page_results.get("outgoing", {"transfers": [], "pageKey": None})
             incoming = page_results.get("incoming", {"transfers": [], "pageKey": None})
-    except (aiohttp.ClientError, asyncio.TimeoutError):
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         raise HTTPException(status_code=502, detail="Transfer provider timed out or failed")
 
     unique = {}
     for direction, result in (("outgoing", outgoing), ("incoming", incoming)):
         for transfer in result["transfers"]:
             provider_id = transfer.get("uniqueId")
-            token_id = transfer.get("tokenId") or transfer.get("erc721TokenId")
+            token_id = transfer.get("tokenId") if transfer.get("tokenId") is not None else transfer.get("erc721TokenId")
             erc1155_metadata = transfer.get("erc1155Metadata")
             raw_contract = transfer.get("rawContract")
             key = (
@@ -254,6 +272,8 @@ async def indexed_sample(address, count=50, outgoing=None, incoming=None,
         result = await wallet_indexed_transfers(key, 50, None, None, True, True, True, True)
         _samples[key] = (monotonic() + 45, result)
         _samples.move_to_end(key)
+        if not result["transfers"]:
+            _samples.pop(key, None)
         if len(_samples) > 32:
             _samples.popitem(last=False)
         return result

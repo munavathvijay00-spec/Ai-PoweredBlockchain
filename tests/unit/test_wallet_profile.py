@@ -68,3 +68,36 @@ def test_indexed_provider_sample():
     rows, quality = prepare(ROOT, indexed_rows([item, item, dict(item, unique_id="log2", metadata=None)]))
     assert len(rows) == 2 and quality["missing_time"] == 1
     assert rows[0]["contract_address"] == B and rows[0]["block_number"] == 32
+
+
+def test_training_must_vary_before_calibration():
+    rows = [event(i) for i in range(70)] + [event(i, B, ROOT) for i in range(70, 90)]
+    assert profile(ROOT, rows)["status"] == "constant_history"
+
+
+def test_nft_identity_and_missing_id():
+    from src.forensics.wallet_analysis import canonical_asset_key
+    item = dict(category="erc721", contract_address=A)
+    def key(value):
+        return canonical_asset_key(dict(item, token_id=value))
+    assert key(0) == key("0x00") != key(1)
+    assert "unverified-symbol:" in key(None)
+    rows = [dict(event(i), **item, token_id=i) for i in range(5)]
+    assert not analyze_wallet(ROOT, rows)["findings"]
+
+
+def test_extreme_metadata_is_not_used_as_time_or_block():
+    rows, quality = prepare(ROOT, [dict(event(1), block_number=2**80,
+                                      block_timestamp="0001-01-01T00:00:00+12:00")])
+    assert quality["missing_time"] == 1 and rows[0]["block_number"] is None
+
+
+def test_all_citations_must_have_evidence():
+    contract = {"findings": [{"finding_id": "F1", "transaction_hashes": [event(1)["tx_hash"]]},
+                             {"finding_id": "F2", "transaction_hashes": []}]}
+    payload = dict(summary=dict(text="Observed transfers", finding_ids=["F1", "F2"]),
+                   claims=[], uncertainty="Limited sample")
+    assert not validate_wallet_payload(payload, contract)["grounded"]
+    payload["summary"].update(finding_ids=["F1"], extra="unsupported text")
+    assert not validate_wallet_payload(payload, contract)["grounded"]
+    assert local_plan("sources", "patterns") == "patterns"

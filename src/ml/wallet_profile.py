@@ -53,7 +53,7 @@ def prepare(wallet, rows):
         stamp = _timestamp(r.get("block_timestamp"))
         try:
             block = int(str(r.get("block_number")))
-            if block <= 0:
+            if not 0 < block < 2**64:
                 block = None
         except (ValueError, TypeError):
             block = None
@@ -88,13 +88,17 @@ def observations(wallet, rows):
         previous = number
 
 
+def _training_count(size):
+    return size - 1 - min(100, max(20, (size - 1) // 3))
+
+
 @lru_cache(maxsize=12)
 def _rank(vectors):
     import numpy as np
     from sklearn.ensemble import IsolationForest
     # Train on an earlier window, calibrate on later blocks, score the newest only.
     matrix = np.array([[log1p(x) if i in (0,1,4,5) else x for i,x in enumerate(v)] for v in vectors])
-    cut = len(matrix)-1-min(100, max(20, (len(matrix)-1)//3))
+    cut = _training_count(len(matrix))
     model = IsolationForest(n_estimators=80, max_samples=min(256,cut), random_state=42, n_jobs=1)
     model.fit(matrix[:cut])
     scores = -model.score_samples(matrix[cut:])
@@ -124,7 +128,7 @@ def profile(wallet, rows):
         return result
     vectors = tuple(o[1] for o in observations_list[-601:])
     block, _, hashes = observations_list[-1]
-    if len(set(vectors[:-1])) < 2:
+    if len(set(vectors[:_training_count(len(vectors))])) < 2:
         return dict(result, status="constant_history")
     return dict(result, **_rank(vectors), status="scored", block=block, hashes=hashes)
 

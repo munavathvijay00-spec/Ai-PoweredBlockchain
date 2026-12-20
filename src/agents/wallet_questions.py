@@ -10,7 +10,9 @@ TASKS = ("summary", "senders", "recipients", "patterns", "activity", "coverage",
 
 
 def local_plan(question, previous):
-    q = question.lower()
+    q = question.lower().strip()
+    if previous in TASKS and re.fullmatch(r"(and )?(show |give )?(me )?(more|sources|evidence|details|proof|citations)[?.! ]*", q):
+        return previous
     if re.search(r"owner|identity|safe to|price|predict|profit|largest amount|biggest amount", q):
         return "unsupported"
     if re.search(r"reliab|coverage|complete|missing|quality|how much data", q):
@@ -25,8 +27,6 @@ def local_plan(question, previous):
         return "recipients"
     if re.search(r"summary|summarize|overview|how many|activity|explain this wallet", q):
         return "summary"
-    if previous in TASKS and re.fullmatch(r"(and )?(show |give )?(me )?(more|sources|evidence|details|proof|citations)[?.! ]*", q):
-        return previous
     return "unsupported"
 
 
@@ -36,8 +36,12 @@ async def plan(question, previous, use_provider):
         return fallback, "local"
     if re.search(r"private key|seed phrase|password|0x[a-f0-9]{64}", question, re.I):
         return fallback, "local"
-    engine = get_explainer()
-    if not engine._provider_configured():
+    try:
+        engine = get_explainer()
+        configured = engine._provider_configured()
+    except Exception:
+        configured = False
+    if not configured:
         return fallback, "provider_unavailable"
     prompt = (
         'Return only JSON {"task":"..."} selecting one read-only wallet analysis tool. '
@@ -54,7 +58,7 @@ async def plan(question, previous, use_provider):
                 return await engine._call_ollama(prompt)
             return None
     try:
-        reply = json.loads(await asyncio.wait_for(generate(), timeout=8))
+        reply = json.loads(await asyncio.wait_for(generate(), timeout=5))
         if isinstance(reply, dict) and reply.get("task") in TASKS:
             return reply["task"], "model_planned"
     except Exception:
@@ -73,7 +77,8 @@ def answer(task, wallet, rows, analysis, quality, model):
         ranked = sorted(peers, key=lambda key: (-len(peers[key]), key))
         text = "Top direct " + task + " by transfer count. " if ranked else "No matching direct transfers in this sample."
         for peer in ranked[:3]:
-            text += f"{peer} ({len(peers[peer])} transfers). "
+            count = len(peers[peer])
+            text += f"{peer} ({count} transfer{'s' if count != 1 else ''}). "
             refs.extend(peers[peer][:2])
     elif task == "patterns":
         findings = analysis.get("findings", [])

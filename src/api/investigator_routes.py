@@ -27,35 +27,48 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
     if not ADDRESS.fullmatch(address):
         raise HTTPException(status_code=422, detail="Invalid Ethereum address")
     wallet = address.lower()
-    try:
-        rows = await repo.db.fetch(
-            """SELECT evidence_key,provider_unique_id,tx_hash,category,direction,from_address,to_address,
-                      asset,value_text,token_id,contract_address,block_number,
-                      block_timestamp,evidence_url
-               FROM wallet_transfer_evidence
-               WHERE chain_id=1 AND (
-                   wallet_address=$1 OR from_address=$1 OR to_address=$1
-               )
-               ORDER BY block_number DESC NULLS LAST, block_timestamp DESC NULLS LAST, tx_hash, evidence_key
-               LIMIT $2""",
-            wallet, limit + 1,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Wallet evidence cache unavailable") from exc
+
+    async def fetch_rows(query, *args):
+        try:
+            return await asyncio.wait_for(repo.db.fetch(query, *args), timeout=2)
+        except Exception:
+            return None
+
+    rows = await fetch_rows(
+        """SELECT evidence_key,provider_unique_id,tx_hash,category,direction,from_address,to_address,
+                  asset,value_text,token_id,contract_address,block_number,
+                  block_timestamp,evidence_url
+           FROM wallet_transfer_evidence
+           WHERE chain_id=1 AND (
+               wallet_address=$1 OR from_address=$1 OR to_address=$1
+           )
+           ORDER BY block_number DESC NULLS LAST, block_timestamp DESC NULLS LAST, tx_hash, evidence_key
+           LIMIT $2""",
+        wallet, limit + 1,
+    )
+    provider_failed = False
     source = "provider_cache"
     more = False
+    clean, quality = prepare(wallet, (rows or [])[:limit])
+    if rows and quality["invalid"] == quality["scanned"]:
+        rows = []
     if not rows:
         try:
-            sample = await asyncio.wait_for(indexed_sample(wallet), timeout=9)
+            sample = await asyncio.wait_for(indexed_sample(wallet), timeout=8)
         except (HTTPException, asyncio.TimeoutError):
+            provider_failed = True
             sample = {}
         if sample.get("transfers"):
             rows = indexed_rows(sample["transfers"])
+            clean, quality = prepare(wallet, rows[:limit])
+            if quality["invalid"] == quality["scanned"]:
+                provider_failed = True
+                rows = []
             source = "indexed_provider"
             more = bool(sample.get("incoming_next_page_key") or sample.get("outgoing_next_page_key"))
     if not rows:
         # Keep windows separate: do not count one event twice across providers.
-        rows = await repo.db.fetch(
+        rows = await fetch_rows(
             """SELECT t.hash AS tx_hash, t.hash AS evidence_key, 'external' AS category,
                       a.address AS from_address, b.address AS to_address,
                       'ETH' AS asset, t.block_number, t.timestamp AS block_timestamp
@@ -65,8 +78,11 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
                WHERE (a.address=$1 OR b.address=$1) AND t.status='succeeded' AND t.value>0
                ORDER BY t.block_number DESC, t.id DESC LIMIT $2""", wallet, limit+1
         )
+        if rows is None or (provider_failed and not rows):
+            raise HTTPException(status_code=503, detail="Wallet evidence unavailable. Please retry.")
         source = "retained_native"
-    clean, quality = prepare(wallet, rows[:limit])
+        more = False
+        clean, quality = prepare(wallet, rows[:limit])
     quality["source"] = source
     quality["truncated"] = more or len(rows) > limit
     analysis = analyze_wallet(wallet, clean, rapid_minutes=rapid_minutes)
@@ -179,4 +195,4 @@ async def wallet_question(
     task, mode = await plan(body.question, body.previous, body.use_provider)
     model = await _model(wallet, clean) if task == "activity" else {}
     return {**answer(task, wallet, clean, analysis, quality, model), "mode": mode,
-            "quality": quality, "scope": "Latest sampled wallet sample, independent of graph filters"}
+            "quality": quality, "scope": "Latest wallet sample, independent of graph filters"}

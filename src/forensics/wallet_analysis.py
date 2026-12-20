@@ -40,13 +40,24 @@ def _timestamp(value: Any) -> datetime | None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    try:
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
 def canonical_asset_key(row: dict[str, Any]) -> str:
     """Canonicalize assets without trusting non-unique token symbols."""
     category = str(row.get("category") or "").lower()
     contract = _address(row.get("contract_address"))
+    if contract and category in {"erc721", "erc1155"}:
+        token = str(row.get("token_id")).lower()
+        if re.fullmatch(r"0x[a-f0-9]{1,64}|[0-9]{1,78}", token):
+            number = int(token, 16 if token.startswith("0x") else 10)
+            if number < 2**256:
+                return f"eip155:1/{category}:{contract}/{number}"
+        # A collection or batch alone cannot identify an individual token.
+        return f"eip155:1/unverified-symbol:{category}:{contract}"
     if contract:
         return f"eip155:1/erc20:{contract}" if category == "erc20" else f"eip155:1/{category or 'token'}:{contract}"
     if category in {"external", "internal"}:

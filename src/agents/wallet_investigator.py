@@ -81,6 +81,8 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
     if not isinstance(payload, dict):
         return {"grounded": False, "reasons": ["payload_not_object"]}
 
+    if set(payload) - {"summary", "claims", "uncertainty"}:
+        reasons.append("unexpected_fields")
     statements = []
     summary = payload.get("summary")
     if isinstance(summary, dict):
@@ -100,6 +102,8 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         if not isinstance(statement, dict):
             reasons.append(f"{prefix}_not_object")
             continue
+        if set(statement) - {"text", "finding_ids"}:
+            reasons.append(f"{prefix}_unexpected_fields")
         text = statement.get("text")
         refs = statement.get("finding_ids")
         if not isinstance(text, str) or not text.strip():
@@ -121,7 +125,7 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
             reasons.append(f"{prefix}_inline_identifier")
         if len(text) > 650 or re.search(r"\b(owns?|owner|controls?|guaranteed|certainly|safe wallet|same person|same entity)\b", text, re.I):
             reasons.append(f"{prefix}_attribution_or_overclaim")
-        if not any(f.get("transaction_hashes") for f in contract.get("findings", []) if f.get("finding_id") in normalized):
+        if not all(f.get("transaction_hashes") for f in contract.get("findings", []) if f.get("finding_id") in normalized):
             reasons.append(f"{prefix}_missing_evidence")
         unsupported_numbers = _numbers(text) - _numbers(support)
         if unsupported_numbers:
@@ -190,7 +194,11 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
     selected = list(first.values())
     contract["findings"] = (selected + [f for f in findings if f not in selected])[:12]
     baseline = deterministic_wallet_report(contract)
-    explainer = get_explainer()
+    try:
+        explainer = get_explainer()
+        configured = explainer._provider_configured()
+    except Exception:
+        explainer, configured = None, False
     provider = str(getattr(explainer, "provider", "disabled") or "disabled").lower()
     model = getattr(explainer, "model", None)
     base = {
@@ -205,7 +213,7 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
     }
     if not contract.get("findings"):
         return {**base, "status": "abstained_no_supported_findings"}
-    if not explainer._provider_configured():
+    if not configured:
         return {**base, "status": "provider_not_configured"}
 
     started = time.monotonic()

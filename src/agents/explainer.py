@@ -273,12 +273,14 @@ Return only the explanation text."""
             response.raise_for_status()
             return response.json().get("response", "").strip()
 
-    async def _call_groq(self, prompt: str, *, json_mode: bool = False) -> Optional[str]:
+    async def _call_groq(self, prompt: str, *, json_mode: bool = False, schema=None) -> Optional[str]:
         from src.agents.providers.groq import get_groq_provider
         settings = getattr(self, "settings", None)
         api_key = getattr(settings, "groq_api_key", "not-set")
         model = getattr(self, "model", None) or getattr(settings, "groq_model", "openai/gpt-oss-20b")
         provider = get_groq_provider(api_key=api_key, model=model)
+        if schema:
+            return await provider.generate(prompt, json_mode=json_mode, schema=schema)
         return await provider.generate(prompt, json_mode=json_mode)
 
     def _provider_configured(self) -> bool:

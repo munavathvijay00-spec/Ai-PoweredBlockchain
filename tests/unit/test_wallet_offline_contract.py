@@ -28,6 +28,9 @@ async def test_groq_contract_and_safe_fallbacks():
         result = await investigator.investigate_wallet(analysis)
         assert result["ai_used"] and result["status"] == "grounded_ai"
         assert engine._call_groq.await_args.kwargs["json_mode"]
+        assert "0x" + "a" * 64 not in engine._call_groq.await_args.args[0]
+        schema = engine._call_groq.await_args.kwargs["schema"]
+        assert schema["properties"]["summary"]["properties"]["finding_ids"]["items"]["enum"] == ["F1"]
         payload["summary"]["finding_ids"] = ["F999"]
         for reply, status in [(json.dumps(payload), "grounding_rejected"),
                               ("invalid", "structured_parse_rejected")]:
@@ -45,6 +48,10 @@ async def test_groq_contract_and_safe_fallbacks():
             assert (await questions.plan(private, "", True))[1] == "local"
         engine._call_groq.assert_not_awaited()
         assert (await questions.plan("Top senders", "", True)) == ("senders", "local_fallback")
+        engine._call_groq.side_effect = None
+        engine._call_groq.return_value = '{"task":"senders"}'
+        assert (await questions.plan("Top senders", "", True)) == ("senders", "model_planned")
+        assert engine._call_groq.await_args.kwargs["schema"]["additionalProperties"] is False
 
 
 def test_wallet_model_chronological_boundaries():

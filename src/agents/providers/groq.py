@@ -31,7 +31,7 @@ class GroqProvider:
         self._request_lock = asyncio.Lock()
         logger.info(f"Groq provider initialized (model={model})")
 
-    async def _create(self, prompt: str, max_tokens: int, *, json_mode: bool) -> str:
+    async def _create(self, prompt: str, max_tokens: int, *, json_mode: bool, schema=None) -> str:
         kwargs = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
@@ -43,12 +43,15 @@ class GroqProvider:
         if self.model.startswith("openai/gpt-oss-"):
             kwargs["include_reasoning"] = False
             kwargs["reasoning_effort"] = "low"
-        if json_mode:
+        if schema and json_mode and self.model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}:
+            kwargs["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "wallet_response", "strict": True, "schema": schema}}
+        elif json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         response = await self.client.chat.completions.create(**kwargs)
         return (response.choices[0].message.content or "").strip()
 
-    async def generate(self, prompt: str, max_tokens: int = 700, json_mode: bool = False) -> str:
+    async def generate(self, prompt: str, max_tokens: int = 700, json_mode: bool = False, schema=None) -> str:
         if time.monotonic() < self._cooldown_until:
             groq_requests_total.labels(status="cooldown").inc()
             return ""
@@ -59,7 +62,7 @@ class GroqProvider:
             started = time.monotonic()
             try:
                 try:
-                    text = await self._create(prompt, max_tokens, json_mode=json_mode)
+                    text = await self._create(prompt, max_tokens, json_mode=json_mode, schema=schema)
                     groq_requests_total.labels(status="success_json" if json_mode else "success").inc()
                     return text
                 except Exception as exc:

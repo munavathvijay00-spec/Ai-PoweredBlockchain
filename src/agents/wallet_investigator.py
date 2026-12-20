@@ -144,29 +144,34 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
     return {"grounded": not reasons, "reasons": reasons, "claim_count": len(claims)}
 
 
+def _schema(contract):
+    ids = [f["finding_id"] for f in contract["findings"]]
+    statement = {
+        "type": "object", "additionalProperties": False, "required": ["text", "finding_ids"],
+        "properties": {"text": {"type": "string"},
+                       "finding_ids": {"type": "array", "items": {"type": "string", "enum": ids}}},
+    }
+    return {"type": "object", "additionalProperties": False,
+            "required": ["summary", "claims", "uncertainty"],
+            "properties": {"summary": statement, "claims": {"type": "array", "items": statement},
+                           "uncertainty": {"type": "string"}}}
+
+
 def _prompt(contract: dict[str, Any]) -> str:
-    return f"""You are ChainScope's evidence-grounded wallet investigation assistant.
-
-FORENSIC_FINDINGS_JSON:
-{json.dumps(contract, sort_keys=True, separators=(',', ':'), default=str)}
-
-Return ONLY JSON:
-{{
-  "summary": {{"text": "short finding-backed summary", "finding_ids": ["F1"]}},
-  "claims": [{{"text": "one factual observation", "finding_ids": ["F1"]}}],
-  "uncertainty": "short limitation statement"
-}}
-
-Rules:
-- Every factual statement must cite finding_ids from FORENSIC_FINDINGS_JSON.
-- Use only facts explicitly contained in the cited findings.
-- Never infer identity, ownership, intent, taint, fraud, criminality, sanctions, laundering, or final destination.
-- Never introduce a number not present in the cited finding.
-- Do not treat absence of a finding as proof of safety.
-- Use at most 5 claims.
-- If findings are weak, keep the answer narrow.
-- Return no markdown and no text outside the JSON object.
-"""
+    # Keep transaction identifiers local. The API resolves finding IDs into citations.
+    evidence = [{"finding_id": f["finding_id"], "title": f["title"], "observation": f["explanation"],
+                 "counts": {k: v for k, v in f["details"].items() if type(v) in (int, float)}}
+                for f in contract["findings"]]
+    return """Explain the first observed pattern to a reader in plain English.
+Return only JSON with summary, claims and uncertainty. Summary must be an object
+with text and finding_ids (an array containing the first finding ID).
+Write one short sentence describing the direction of the observed transfers.
+Use only numbers listed in that finding's counts. Do not total separate findings.
+Claims is an array of up to two more objects with text and finding_ids.
+Use [] if other findings repeat the same pattern. Put IDs only in finding_ids.
+Uncertainty is a short string about limited coverage. Do not infer ownership,
+intent, fraud, safety or the final destination. No links, addresses or hashes.
+Observed findings:\n""" + json.dumps(evidence, separators=(",", ":"))
 
 
 def _render(payload: dict[str, Any]) -> str:
@@ -222,7 +227,7 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
             if provider == "ollama":
                 raw = await explainer._call_ollama(_prompt(contract))
             elif provider == "groq":
-                raw = await explainer._call_groq(_prompt(contract), json_mode=True)
+                raw = await explainer._call_groq(_prompt(contract), json_mode=True, schema=_schema(contract))
             else:
                 return {**base, "status": "provider_not_configured"}
     except Exception as exc:

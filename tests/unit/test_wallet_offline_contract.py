@@ -1,6 +1,8 @@
 """Offline checks of the wallet AI contract and chronological ML boundaries."""
 import asyncio
 import json
+
+import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -9,7 +11,8 @@ from src.agents import wallet_questions as questions
 from src.ml.wallet_profile import profile, MIN_BLOCKS
 
 
-def test_groq_contract_and_safe_fallbacks():
+@pytest.mark.asyncio
+async def test_groq_contract_and_safe_fallbacks():
     analysis = {"record_count": 3, "findings": [{
         "title": "Observed fan-out", "code": "fan_out",
         "explanation": "Observed transfers to 3 recipients.",
@@ -22,26 +25,26 @@ def test_groq_contract_and_safe_fallbacks():
                "claims": [], "uncertainty": "Limited coverage"}
     with patch.object(investigator, "get_explainer", return_value=engine):
         engine._call_groq.return_value = json.dumps(payload)
-        result = asyncio.run(investigator.investigate_wallet(analysis))
+        result = await investigator.investigate_wallet(analysis)
         assert result["ai_used"] and result["status"] == "grounded_ai"
         assert engine._call_groq.await_args.kwargs["json_mode"]
         payload["summary"]["finding_ids"] = ["F999"]
         for reply, status in [(json.dumps(payload), "grounding_rejected"),
                               ("invalid", "structured_parse_rejected")]:
             engine._call_groq.return_value = reply
-            result = asyncio.run(investigator.investigate_wallet(analysis))
+            result = await investigator.investigate_wallet(analysis)
             assert result["status"] == status and not result["ai_used"]
             assert "[F1]" in result["explanation"] and "F999" not in result["explanation"]
         engine._call_groq.side_effect = TimeoutError()
-        result = asyncio.run(investigator.investigate_wallet(analysis))
+        result = await investigator.investigate_wallet(analysis)
         assert not result["ai_used"] and result["status"] == "provider_no_output"
     with patch.object(questions, "get_explainer", return_value=engine):
         engine._call_groq.reset_mock()
-        assert asyncio.run(questions.plan("Top senders", "", False)) == ("senders", "local")
+        assert (await questions.plan("Top senders", "", False)) == ("senders", "local")
         for private in ("api_key example", "gsk_example", "seed-phrase", "a"*64):
-            assert asyncio.run(questions.plan(private, "", True))[1] == "local"
+            assert (await questions.plan(private, "", True))[1] == "local"
         engine._call_groq.assert_not_awaited()
-        assert asyncio.run(questions.plan("Top senders", "", True)) == ("senders", "local_fallback")
+        assert (await questions.plan("Top senders", "", True)) == ("senders", "local_fallback")
 
 
 def test_wallet_model_chronological_boundaries():

@@ -482,7 +482,16 @@ async def fund_flow_investigation(
         "token_flow": token_flow,
         "transaction_semantics": summarize_transfer_semantics(edges, token_flow.get("edges", [])),
         "motifs": _motifs(edges),
-        "coverage": {"truncated": truncated, "hop_stats": hop_stats, "historical_completeness": False, "edge_limit": limit},
+        "coverage": {
+            "truncated": truncated,
+            "hop_stats": hop_stats,
+            "historical_completeness": False,
+            "edge_limit": limit,
+            "verified_native_records": len(edges),
+            "first_observed_block": min((edge["block_number"] for edge in edges), default=None),
+            "last_observed_block": max((edge["block_number"] for edge in edges), default=None),
+            "scope": "successful positive-value native transfers in the retained window",
+        },
         "methodology": {
             "native_path_value": "minimum observed ETH transfer value across path edges; not fungible taint attribution",
             "token_flow": "one-hop provider-indexed cached ERC-20 evidence, aggregated per token contract without cross-asset conversion",

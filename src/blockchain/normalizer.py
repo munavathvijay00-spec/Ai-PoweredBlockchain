@@ -73,10 +73,11 @@ class TransactionNormalizer:
             'to_address': to_addr,
             'value': value_wei,
             'gas_price': gas_price,
-            'gas_used': int(raw_tx.get('gas', 0) or 0),
+            # Actual gas consumption is populated from the execution receipt.
+            'gas_used': None,
             'block_number': int(block.get('number', 0)),
             'timestamp': timestamp,
-            'status': 'confirmed',
+            'status': 'pending',
             'risk_score': 0,
         }
 

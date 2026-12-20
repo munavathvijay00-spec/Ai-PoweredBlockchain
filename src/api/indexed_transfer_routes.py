@@ -270,6 +270,7 @@ async def wallet_indexed_graph(
             "source": source,
             "target": target,
             "tx_hash": tx_hash,
+            "event_id": transfer.get("unique_id"),
             "asset": transfer.get("asset"),
             "category": transfer.get("category"),
             "value": transfer.get("value"),
@@ -485,3 +486,4 @@ async def wallet_evidence_report(
             "No beneficial-ownership inference is made.",
         ],
     }
+

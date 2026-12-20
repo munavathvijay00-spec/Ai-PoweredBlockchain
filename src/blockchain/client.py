@@ -74,6 +74,13 @@ class BlockchainClient:
             logger.warning(f"Transaction {tx_hash} lookup failed: {type(exc).__name__}")
             return None
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
+    async def get_receipt(self, tx_hash):
+        return await self._observe(
+            "eth_getTransactionReceipt",
+            lambda: self.w3.eth.get_transaction_receipt(tx_hash),
+        )
+
     async def get_transactions_in_block(self, block_number: int) -> List[Dict]:
         block = await self.get_block(block_number, full_transactions=True)
         return [dict(tx) for tx in block.get("transactions", [])]
@@ -85,3 +92,4 @@ class BlockchainClient:
             except Exception:
                 pass
         logger.info("Blockchain client closed")
+

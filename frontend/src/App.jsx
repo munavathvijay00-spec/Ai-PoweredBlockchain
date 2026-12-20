@@ -72,7 +72,7 @@ function SystemCoverage({ coverage }) {
   return <div className="space-y-5"><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">{cards.map(([label, value, note]) => <div key={label} className="platform-card p-5"><p className="metric-label">{label}</p><p className="mt-3 text-2xl font-semibold text-white">{value}</p><p className="mt-2 text-xs text-slate-500">{note}</p></div>)}</div><div className="grid gap-5 lg:grid-cols-2"><section className="platform-card p-5"><p className="metric-label">Supported today</p><div className="mt-4 space-y-3">{(readiness.production_ready_for || []).map(item => <div key={item} className="coverage-row"><span className="text-emerald-400">✓</span><span>{item}</span></div>)}{entityIntel.records > 0 && <div className="coverage-row"><span className="text-emerald-400">✓</span><span>{Number(entityIntel.records).toLocaleString()} source-attributed entity records loaded</span></div>}</div></section><section className="platform-card p-5"><p className="metric-label">Known limits</p><div className="mt-4 space-y-3">{(readiness.not_ready_for || coverage.limitations || []).map(item => <div key={item} className="coverage-row"><span className="text-amber-300">!</span><span>{item}</span></div>)}</div></section></div></div>;
 }
 
-export default function App({ embedded = false }) {
+export default function App({ embedded = false, onInvestigate }) {
   const [stats, setStats] = useState(null);
   const [coverage, setCoverage] = useState(null);
   const [flagged, setFlagged] = useState([]);
@@ -259,7 +259,9 @@ export default function App({ embedded = false }) {
       </main>
 
       <footer className="pb-8 pt-3 text-center text-[11px] text-slate-700">CHAINSCOPE · Evidence-grounded Ethereum investigation workspace</footer>
-      {selectedTx && <TransactionModal tx={selectedTx} onClose={() => setSelectedTx(null)} />}
+      {selectedTx && <TransactionModal tx={selectedTx} onClose={() => setSelectedTx(null)}
+        onInvestigate={onInvestigate ? address => { setSelectedTx(null); onInvestigate(address); } : undefined} />}
     </div>
   );
 }
+

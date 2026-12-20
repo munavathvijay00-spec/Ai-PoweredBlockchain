@@ -36,7 +36,7 @@ function IntelligenceBrief({ wallet, flow, report, coverage, copilot }) {
   const signals = report?.behavioral_signals || [];
   const observations = [
     { label: 'Highest path risk', value: highest ? String(highest.max_risk_score ?? 0) : '—', detail: highest ? `${highest.hop_count} hop · ${eth(highest.path_min_value_wei)} ETH path floor` : 'No directed native path loaded' },
-    { label: 'Observed counterparties', value: String(flow?.top_counterparties?.length || report?.unique_counterparties || 0), detail: 'Within currently loaded evidence' },
+    { label: 'Native counterparties', value: flow?.unique_root_counterparties != null ? String(flow.unique_root_counterparties) : '—', detail: 'Distinct peers in verified retained native transfers' },
     { label: 'ERC-20 assets', value: String(assets.length), detail: `${flow?.token_flow?.records_examined || 0} indexed token records examined` },
     { label: 'Labeled path exposure', value: String(exposures.length), detail: 'Exact source-attributed matches reached by bounded paths' },
   ];
@@ -46,9 +46,29 @@ function IntelligenceBrief({ wallet, flow, report, coverage, copilot }) {
       <span className="status-pill border-sky-400/20 bg-sky-400/[0.06] text-sky-200">{coverage?.coverage_grade?.replaceAll('_', ' ') || 'Coverage bounded'}</span>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">{observations.map(item => <div key={item.label} className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs text-slate-400">{item.label}</p><p className="mt-2 text-2xl font-semibold text-white">{item.value}</p><p className="mt-2 text-xs leading-5 text-slate-400">{item.detail}</p></div>)}</div>
+    <div className="mt-4 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow text-cyan-300">Evidence coverage</p>
+          <p className="mt-1 text-sm text-slate-200">Verified native transfers in the loaded graph</p>
+        </div>
+        <span className="status-pill text-cyan-200">{flow?.coverage?.truncated ? 'Limit reached' : 'Bounded sample'}</span>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        {[
+          ['Verified records', flow?.coverage?.verified_native_records],
+          ['First block', flow?.coverage?.first_observed_block],
+          ['Last block', flow?.coverage?.last_observed_block],
+        ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-950/40 p-3">
+          <p className="text-xs text-slate-400">{label}</p>
+          <p className="mt-1 font-mono text-lg text-white">{value == null ? '—' : Number(value).toLocaleString()}</p>
+        </div>)}
+      </div>
+      <p className="mt-3 text-xs text-slate-400">Provider-indexed token records have separate coverage. Historical completeness remains unverified.</p>
+    </div>
     <div className="mt-4 grid gap-3 lg:grid-cols-[1.1fr_.9fr]">
-      <div className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Observed behavior</p><div className="mt-3 space-y-2 text-sm text-slate-200"><p>• Native flow: {flow ? `${eth(flow.flow_summary?.observed_incoming_wei)} ETH in · ${eth(flow.flow_summary?.observed_outgoing_wei)} ETH out` : 'unavailable'}.</p><p>• Deterministic signals: {signals.length}.</p><p>• Grounded AI claims: {copilot?.claims?.length || 0}.</p><p>• Wallet: <span className="font-mono text-slate-300">{short(wallet)}</span>.</p></div></div>
-      <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.035] p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-200">Confidence guardrail</p><p className="mt-3 text-sm leading-6 text-slate-300">{coverage?.coverage_statement || report?.coverage || 'Evidence is bounded to retained native transfers and provider-indexed wallet evidence.'}</p><p className="mt-3 text-xs leading-5 text-amber-100">No result is complete wallet history, beneficial ownership proof, taint proof, or a fraud verdict.</p></div>
+      <div className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Observed behavior</p><div className="mt-3 space-y-2 text-sm text-slate-200"><p>• Native flow: {flow ? `${eth(flow.flow_summary?.observed_incoming_wei)} ETH in · ${eth(flow.flow_summary?.observed_outgoing_wei)} ETH out` : 'unavailable'}.</p><p>• Deterministic signals: {signals.length}.</p><p>• Grounded AI claims: {copilot?.ai_used ? (copilot.claims?.length || 0) : 0}.</p><p>• Wallet: <span className="font-mono text-slate-300">{short(wallet)}</span>.</p></div></div>
+      <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.035] p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-200">Confidence guardrail</p><p className="mt-3 text-sm leading-6 text-slate-300">{coverage?.coverage_statement || (typeof report?.coverage === 'string' ? report.coverage : null) || 'Evidence is bounded to retained native transfers and provider-indexed wallet evidence.'}</p><p className="mt-3 text-xs leading-5 text-amber-100">No result is complete wallet history, beneficial ownership proof, taint proof, or a fraud verdict.</p></div>
     </div>
   </section>;
 }
@@ -67,12 +87,12 @@ function Findings({ report, copilot }) {
   if (!signals.length && !copilot) return null;
   return <section id="report-title" className="space-y-5" aria-label="Evidence and AI findings">
     {signals.length > 0 && <div className="panel p-5"><p className="eyebrow">Deterministic findings</p><h2 className="mt-2 text-lg font-semibold text-white">Behavior requiring review</h2><div className="mt-4 grid gap-3 lg:grid-cols-2">{signals.map((signal, index) => <article key={`${signal.code}-${index}`} className="rounded-xl border border-slate-800 bg-slate-950/35 p-4"><p className="font-medium text-white">{signal.title || signal.code}</p><p className="mt-2 text-sm leading-6 text-slate-400">{signal.explanation}</p><div className="mt-3 flex flex-wrap gap-2">{(signal.evidence || []).slice(0, 5).map(item => <a key={item.tx_hash} href={item.url || `https://etherscan.io/tx/${item.tx_hash}`} target="_blank" rel="noreferrer" className="text-xs text-cyan-300 underline">Verify {short(item.tx_hash)} ↗</a>)}</div></article>)}</div></div>}
-    {copilot && <div className="panel-strong p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="eyebrow">Grounded AI</p><h2 className="mt-2 text-lg font-semibold text-white">Claims tied to evidence</h2></div><span className={`status-pill ${copilot.grounded ? 'border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-200' : 'border-amber-400/20 bg-amber-400/[0.06] text-amber-200'}`}>{copilot.grounded ? 'grounded' : 'fallback'}</span></div><div className="mt-5 grid gap-4 lg:grid-cols-2">{claims.map((claim, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-sm leading-6 text-slate-100">{claim.text}</p><div className="mt-3 flex flex-wrap gap-2">{(claim.finding_ids || []).map(id => <span key={id} className="rounded border border-violet-400/20 bg-violet-400/[0.05] px-2 py-1 font-mono text-xs text-violet-200">{id}</span>)}</div>{(claim.citations || []).flatMap(citation => citation.evidence_urls || []).map(url => <a key={url} href={url} target="_blank" rel="noreferrer" className="mt-2 mr-3 inline-block text-xs text-sky-300 underline">Verify transaction ↗</a>)}</article>)}</div>{copilot.uncertainty && <p className="mt-5 rounded-lg border border-amber-400/15 bg-amber-400/[0.04] px-4 py-3 text-sm leading-6 text-amber-100">Uncertainty: {copilot.uncertainty}</p>}</div>}
+    {copilot && <div className="panel-strong p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="eyebrow">Grounded AI</p><h2 className="mt-2 text-lg font-semibold text-white">Claims tied to evidence</h2></div><span className={`status-pill ${copilot.grounded ? 'border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-200' : 'border-amber-400/20 bg-amber-400/[0.06] text-amber-200'}`}>{!claims.length ? 'No claims available' : copilot.ai_used && copilot.grounded ? 'AI · grounded' : 'Rule-generated'}</span></div><div className="mt-5 grid gap-4 lg:grid-cols-2">{claims.map((claim, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-sm leading-6 text-slate-100">{claim.text}</p><div className="mt-3 flex flex-wrap gap-2">{(claim.finding_ids || []).map(id => <span key={id} className="rounded border border-violet-400/20 bg-violet-400/[0.05] px-2 py-1 font-mono text-xs text-violet-200">{id}</span>)}</div>{(claim.citations || []).flatMap(citation => citation.evidence_urls || []).map(url => <a key={url} href={url} target="_blank" rel="noreferrer" className="mt-2 mr-3 inline-block text-xs text-sky-300 underline">Verify transaction ↗</a>)}</article>)}</div>{copilot.uncertainty && <p className="mt-5 rounded-lg border border-amber-400/15 bg-amber-400/[0.04] px-4 py-3 text-sm leading-6 text-amber-100">Uncertainty: {copilot.uncertainty}</p>}</div>}
   </section>;
 }
 
-function Investigation() {
-  const [address, setAddress] = useState('');
+function Investigation({ initialAddress = '' }) {
+  const [address, setAddress] = useState(initialAddress);
   const [wallet, setWallet] = useState('');
   const [flow, setFlow] = useState(null);
   const [report, setReport] = useState(null);
@@ -86,16 +106,20 @@ function Investigation() {
     const target = address.trim();
     if (!VALID.test(target)) { setError('Enter a valid Ethereum address.'); return; }
     setLoading(true); setError(''); setWallet(target.toLowerCase()); setFlow(null); setReport(null); setCoverage(null); setCopilot(null);
-    const [flowResult, reportResult, coverageResult, aiResult] = await Promise.allSettled([
-      api.getFundFlow(target), api.getWalletReport(target), api.getWalletCoverageSummary(target), api.getCopilot(target),
-    ]);
-    if (flowResult.status === 'fulfilled') setFlow(flowResult.value);
-    if (reportResult.status === 'fulfilled') setReport(reportResult.value);
-    if (coverageResult.status === 'fulfilled') setCoverage(coverageResult.value);
-    if (aiResult.status === 'fulfilled') setCopilot(aiResult.value);
-    if (![flowResult, reportResult, coverageResult].some(result => result.status === 'fulfilled')) setError('Investigation services are temporarily unavailable.');
-    else if (flowResult.status === 'rejected') setError('Indexed evidence loaded, but native fund-flow is temporarily unavailable.');
-    else if (aiResult.status === 'rejected' && aiResult.reason?.status !== 401) setError('Core evidence loaded. Grounded AI is temporarily unavailable.');
+    const core = [
+      api.getFundFlow(target).then(setFlow),
+      api.getWalletReport(target).then(setReport),
+      api.getWalletCoverageSummary(target).then(setCoverage),
+    ];
+    api.getCopilot(target).then(setCopilot).catch(() => {
+      setCopilot({ mode: 'unavailable', claims: [], grounded: false });
+    });
+    const results = await Promise.allSettled(core);
+    if (results.every(result => result.status === 'rejected')) {
+      setError('Investigation services are temporarily unavailable.');
+    } else if (results[0].status === 'rejected') {
+      setError('Native fund-flow evidence is temporarily unavailable.');
+    }
     setLoading(false);
   }
 
@@ -115,6 +139,11 @@ function Investigation() {
 
 export default function AppV4() {
   const [workspace, setWorkspace] = useState('monitor');
+  const [investigationAddress, setInvestigationAddress] = useState('');
+  function openInvestigation(address) {
+    setInvestigationAddress(address);
+    setWorkspace('investigate');
+  }
   const areas = [
     { id: 'monitor', index: '01', title: 'Network monitor', description: 'Live transaction review' },
     { id: 'investigate', index: '02', title: 'Wallet investigation', description: 'Trace observed fund flows' },
@@ -180,11 +209,12 @@ export default function AppV4() {
             </div>
             <span className="cs-intro-tag">{workspace === 'monitor' ? 'Recent blocks · verify freshness' : 'Observed transfers only'}</span>
           </div>
-          {workspace === 'investigate' && <Investigation />}
-          {workspace === 'monitor' && <div className="cs-monitor"><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded /></Suspense></div>}
+          {workspace === 'investigate' && <Investigation key={investigationAddress} initialAddress={investigationAddress} />}
+          {<div className="cs-monitor" hidden={workspace !== 'monitor'}><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded onInvestigate={openInvestigation} /></Suspense></div>}
         </div>
         <footer className="cs-main-foot"><span>ChainScope / Research prototype</span><span>Review signals are not fraud verdicts.</span></footer>
       </div>
     </div>
   );
 }
+

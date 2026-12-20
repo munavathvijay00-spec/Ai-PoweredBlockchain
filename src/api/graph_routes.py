@@ -53,11 +53,19 @@ def _edge(row: dict, hop: int) -> dict:
 
 
 def _motifs(edges: list[dict]) -> dict:
-    outgoing = Counter(edge["source"] for edge in edges)
-    incoming = Counter(edge["target"] for edge in edges)
+    outgoing_peers = defaultdict(set)
+    incoming_peers = defaultdict(set)
+    for edge in edges:
+        source, target = edge["source"], edge["target"]
+        if source != target and int(edge["value_wei"]) > 0:
+            outgoing_peers[source].add(target)
+            incoming_peers[target].add(source)
+    outgoing = Counter({address: len(peers) for address, peers in outgoing_peers.items()})
+    incoming = Counter({address: len(peers) for address, peers in incoming_peers.items()})
     adjacency = defaultdict(set)
     for edge in edges:
-        adjacency[edge["source"]].add(edge["target"])
+        if edge["source"] != edge["target"] and int(edge["value_wei"]) > 0:
+            adjacency[edge["source"]].add(edge["target"])
     reciprocal = []
     seen_pairs = set()
     for source, targets in adjacency.items():
@@ -88,6 +96,12 @@ def _directed_paths(root: str, edges: list[dict], max_depth: int, max_paths: int
             continue
         for edge in by_source.get(node, []):
             target = edge["target"]
+            # Without transaction indexes, same-block order is unknown.
+            # Only assert paths whose positive-value edges advance in block height.
+            if target in seen or int(edge["value_wei"]) <= 0:
+                continue
+            if path and edge["block_number"] <= path[-1]["block_number"]:
+                continue
             next_path = path + [edge]
             paths.append({
                 "hop_count": len(next_path),
@@ -113,7 +127,8 @@ async def _fetch_hop(repo: TransactionRepository, frontier: list[str], per_hop_l
         FROM transactions t
         JOIN addresses a_from ON t.from_address_id = a_from.id
         JOIN addresses a_to ON t.to_address_id = a_to.id
-        WHERE a_from.address = ANY($1::text[]) OR a_to.address = ANY($1::text[])
+        WHERE t.status = 'succeeded' AND t.value > 0
+          AND (a_from.address = ANY($1::text[]) OR a_to.address = ANY($1::text[]))
         ORDER BY t.block_number DESC, t.id DESC
         LIMIT $2
     """, frontier, per_hop_limit + 1)
@@ -461,12 +476,22 @@ async def fund_flow_investigation(
             "unique_observed_addresses": len(visited),
         },
         "top_counterparties": counterparties,
+        "unique_root_counterparties": len(set(by_counterparty) - {root}),
         "directed_paths": paths,
         "entity_exposures": exposures,
         "token_flow": token_flow,
         "transaction_semantics": summarize_transfer_semantics(edges, token_flow.get("edges", [])),
         "motifs": _motifs(edges),
-        "coverage": {"truncated": truncated, "hop_stats": hop_stats, "historical_completeness": False, "edge_limit": limit},
+        "coverage": {
+            "truncated": truncated,
+            "hop_stats": hop_stats,
+            "historical_completeness": False,
+            "edge_limit": limit,
+            "verified_native_records": len(edges),
+            "first_observed_block": min((edge["block_number"] for edge in edges), default=None),
+            "last_observed_block": max((edge["block_number"] for edge in edges), default=None),
+            "scope": "successful positive-value native transfers in the retained window",
+        },
         "methodology": {
             "native_path_value": "minimum observed ETH transfer value across path edges; not fungible taint attribution",
             "token_flow": "one-hop provider-indexed cached ERC-20 evidence, aggregated per token contract without cross-asset conversion",
@@ -480,3 +505,4 @@ async def fund_flow_investigation(
             "are not automatically chained through swaps, bridges, or later contract execution."
         ),
     }
+

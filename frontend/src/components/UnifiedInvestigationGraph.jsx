@@ -339,25 +339,31 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
     const records = [];
     const seen = new Set();
     const append = tx => {
-      const key = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value].join('|');
+      const key = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value, tx.event_id || ''].join('|');
       if (!tx.hash || !tx.from_address || !tx.to_address || seen.has(key)) return;
       seen.add(key);
       records.push(tx);
     };
     (graph?.edges || []).forEach(edge => append({
       hash: edge.tx_hash,
+      event_id: edge.event_id,
       from_address: edge.source,
       to_address: edge.target,
-      value: edge.value ?? edge.value_wei,
+      value: edge.value ?? (edge.value_wei != null
+        ? (BigInt(edge.value_wei) / 1000000000000000000n).toString() + '.' +
+          (BigInt(edge.value_wei) % 1000000000000000000n).toString().padStart(18, '0')
+        : null),
       asset: edge.asset || 'ETH',
       category: edge.category || 'external',
       risk_score: edge.risk_score,
       block_number: edge.block_number,
+      block_number_hex: edge.block_number_hex,
       timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));
     (fundFlow?.token_flow?.edges || []).forEach(edge => append({
       hash: edge.tx_hash,
+      event_id: edge.event_id,
       from_address: edge.source,
       to_address: edge.target,
       value: edge.value,
@@ -440,3 +446,4 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
     {!loading && !transactions.length && !error && <div className="panel p-6 text-sm text-slate-400"><p>No graphable indexed transfers are currently available for this wallet.</p><p className="mt-2">The live table retains only recent transactions; historical transfer coverage depends on the address-indexed provider. Try another wallet or check System Coverage.</p></div>}
   </section>;
 }
+

@@ -45,6 +45,8 @@ async def load_recent_activity(db, addresses, before_block: int, *, minutes: int
         }
         if src in targets and len(histories[src]) < per_address:
             histories[src].append({**base, "direction": "outgoing", "counterparty": dst})
-        if dst in targets and len(histories[dst]) < per_address:
+        # A self-transfer is already represented by its outgoing entry.
+        if dst != src and dst in targets and len(histories[dst]) < per_address:
             histories[dst].append({**base, "direction": "incoming", "counterparty": src})
     return dict(histories)
+

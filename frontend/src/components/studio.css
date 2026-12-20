@@ -49,3 +49,15 @@ body:has(.cs-demo){overflow:hidden}
 @media(max-width:1200px){.cs-studio .cs-topbar-meta{display:none}}
 @media(max-width:850px){.cs-launch .cs-collapse,.cs-launch kbd{display:none}.cs-launch{margin:0}.cs-wave{grid-template-columns:minmax(0,1fr)}.cs-studio .cs-topbar{position:static;display:flex}.cs-universe .cs-tools{gap:5px}.cs-tools button,.cs-tools select{padding-inline:8px}}
 @media(max-width:560px){.cs-studio .cs-breadcrumb{display:none}.cs-launch{gap:5px}.cs-launch button{padding:6px 8px;font-size:11px}.cs-wave{padding:14px}.cs-deck{padding:10px}.cs-tools input[type=range]{flex-basis:100%}}
+
+.cs-compare{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 12px}
+.cs-compare meter{width:100%;height:12px}
+.cs-compare meter::-webkit-meter-optimum-value{background:#69deff}
+.cs-compare meter:last-child::-webkit-meter-optimum-value{background:#ffb777}
+.cs-demo{color:#e0efff}
+.cs-demo .cs-universe .cs-deck{max-height:225px;overflow:auto}
+.cs-demo .cs-inspector{background:#0b192e}
+.cs-studio .cs-launch button{white-space:nowrap}
+.cs-studio .cs-topbar:has(.cs-launch){height:auto}
+.cs-page-intro:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.17;background-image:linear-gradient(30deg,transparent 49.8%,#3279a5 50%,transparent 50.2%),linear-gradient(-30deg,transparent 49.8%,#3279a5 50%,transparent 50.2%),radial-gradient(#79deff 1px,transparent 2px);background-size:152px 88px;background-position:0 0,0 0,0 0;mask-image:linear-gradient(90deg,#0004,#000)}
+@media(prefers-reduced-motion:no-preference){.cs-page-intro:not(:has(.is-paused)):before{animation:cs-drift 55s linear infinite}@keyframes cs-drift{to{background-position:152px 88px}}}

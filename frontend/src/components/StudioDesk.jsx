@@ -66,9 +66,18 @@ function Copilot({edges,root,ai,sample}){
 export function WalletCard({id,edges,context,sample}){
   const links=edges.filter(e=>e.from===id||e.to===id);
   const label=context?.entityLabels?.[0];
+  const split=Math.floor(links.length/2);
+  const inCount=links.filter(e=>e.to===id).length;
+  const outCount=links.filter(e=>e.from===id).length;
   const peak=links.reduce((n,e)=>Math.max(n,Number(e.tx.risk_score)||0),0);
   return <div className="cs-deck">
     {label&&<b>{typeof label==='string'?label:label.name||label.label||'Labeled address'}</b>}
+    <b>Transfer counts · this view</b>
+    <div className="cs-compare">
+      <span>In {inCount}</span><meter max={links.length||1} value={inCount}/>
+      <span>Out {outCount}</span><meter max={links.length||1} value={outCount}/>
+    </div>
+    {split>0&&<small>Incoming · first {split} records {links.slice(0,split).filter(e=>e.to===id).length} / last {split} records {links.slice(-split).filter(e=>e.to===id).length}</small>}
     <small>{peak?'Peak review score '+peak:'No positive score shown'} · last 24 records</small>
     <div className="cs-bars" aria-label="Incoming cyan, outgoing orange">{links.slice(-24).map(e=><i key={e.id} title={amount(e)+' · '+when(e)} style={{height:e.to===id?'100%':'55%',background:e.to===id?'#69deff':'#ffb777'}}/>)}</div>
     <small>Incoming cyan · Outgoing orange</small>

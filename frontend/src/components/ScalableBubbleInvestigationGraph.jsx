@@ -102,17 +102,24 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const start=source||root, captureRef=useRef(null),pan=useRef({x:0,y:0}),shell=useRef(null);
  const timeline=useMemo(()=>sequence(edges.filter(e=>asset==='ALL'||e.asset===asset)),[edges,asset]);
  const count=Math.min(cursor??timeline.rows.length,timeline.rows.length);
- const seek=value=>{play(false);setCursor(value);setSelectedEdge(null);setIsolate(false);setSelected('')};
+ const seek=value=>{play(false);if(sample)setOpen('');setCursor(value);setSelectedEdge(null);setIsolate(false);setSelected('')};
  const toggle=()=>{if(!playing&&count===timeline.rows.length)seek(0);play(!playing)};
  useEffect(()=>{
    if(!playing)return;
    const handle=setTimeout(()=>{
      if(count>=timeline.rows.length){play(false);return}
      setCursor(count+1);
+     if(sample){
+       if(count===1)setSelected(root);
+       if(count===5){setSelected(timeline.rows[4].from);setSelectedEdge(timeline.rows[4].id)}
+       if(count===10){setSelected(root);setSelectedEdge(null);setOpen('Evidence copilot')}
+       if(count===13){setOpen('');setSelected(timeline.rows[11].from);setSelectedEdge(timeline.rows[11].id)}
+       if(count+1===timeline.rows.length){setSelected('');setOpen('Report studio')}
+     }
      if(count+1===timeline.rows.length)play(false);
    },1000/speed);
    return ()=>clearTimeout(handle);
- },[count,playing,speed,timeline]);
+ },[count,playing,speed,timeline,sample,root]);
  useEffect(()=>{
    if(!wide)return;
    const key=e=>{if(e.key==='Escape')setWide(false)};
@@ -213,17 +220,24 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
          const meta=nodeContext[hovered.id];
          const label=meta?.entityLabels?.[0];
          const identity=typeof label==='string'?label:label?.name||label?.label;
-         const summary=(identity?identity+'\n':'')+hovered.id+'\n\nIncoming  '+incoming+'     Outgoing  '+outgoing+'\n'+(meta?.maxRisk!=null?'Review score '+meta.maxRisk+' · ':'')+'Select for details';
+         const history=scoped.filter(e=>e.from===hovered.id||e.to===hovered.id).slice(-16);
+         const spark=history.map(e=>e.to===hovered.id?'▇':'▃').join('');
+         const summary=(identity?identity+'\n':'')+hovered.id+'\n\nIncoming  '+incoming+'     Outgoing  '+outgoing+'\n'+(meta?.maxRisk!=null?'Review score '+meta.maxRisk+' · ':'')+(hovered.id===selected&&balance&&!balance.unavailable?String(balance.balance_eth??balance.eth??'—')+' ETH':'Select for details')+'\n'+spark+'  IN ▇ OUT ▃';
          if(card.textContent!==summary){
            card.textContent=summary;
            card.style.borderLeft='3px solid rgb('+palette.get(hovered.id).color.map(v=>Math.round(v*255)).join(',')+')';
          }
          const left=hovered.x+270<w?hovered.x+18:hovered.x-266;
-         card.style.transform='translate3d('+Math.max(6,left)+'px,'+clamp(hovered.y-12,6,h-155)+'px,0)';
+         card.style.transform='translate3d('+Math.max(6,left)+'px,'+clamp(hovered.y-12,6,h-177)+'px,0)';
        }
      }
      const lines=[];
      const particles=[];
+     // Background points live outside the projected wallet list and cannot be selected.
+     for(let i=1;i<=60;i++){
+       const drift=motion?timestamp*.00005:0;
+       particles.push(Math.sin(i*71)*.99+.018*Math.sin(drift+i),Math.cos(i*23)*.99+.024*Math.cos(drift+i),2.6*dpr,.14,.26,.42);
+     }
      const tick=timestamp*0.00016;
      const segments=scoped.length>1500?1:6;
      for(const edge of scoped.slice(0,12000)){
@@ -239,13 +253,17 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
          lines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
          start=end;
        }
-       if(motion&&particles.length<350*6&&(highlight.size?active:!focusId||active)){
+       if(motion&&particles.length<1560*6&&(highlight.size?active:!focusId||active)){
          // Particle position travels FROM sender TO recipient. It is an animated
          // direction indicator for recorded edges, not a live transaction event.
          const seed=(index.get(edge.from)*31+index.get(edge.to)*17)%101;
          const t=highlight.size?(tick*2)%1:(tick+seed/101)%1;
-         const position=curvePoint(a,b,t,segments>1);
-         particles.push(position.x/w*2-1,1-position.y/h*2,clamp(4*dpr,3,8),...col);
+         for(let tail=3;tail>=0;tail--){
+           if(t<tail*.012)continue;
+           const position=curvePoint(a,b,t-tail*.012,segments>1);
+           const intensity=1-tail*.21;
+           particles.push(position.x/w*2-1,1-position.y/h*2,(active?7:5)*dpr*intensity,col[0]*intensity,col[1]*intensity,col[2]*intensity);
+         }
        }
      }
      const buf=renderer?.buffer;
@@ -345,7 +363,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
    const visible=projected.current.filter(node=>visibleSet.has(node.id));
    const hits=visible.filter(node=>Math.hypot(node.x-x,node.y-y)<=Math.max(9,node.hitRadius||10)).sort((a,b)=>b.depth-a.depth);
-   if(hits.length){setSelected(hits[0].id);setSelectedEdge(null);return;}
+   if(hits.length){if(sample)play(false);setSelected(hits[0].id);setSelectedEdge(null);return;}
    // Hit-test the actual projected segment, so a transfer can be inspected
    // directly without requiring the analyst to find it in the sidebar first.
    const nearest=nearestCurveAt(projected.current,scoped,x,y);
@@ -353,23 +371,23 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  };
  const focus=()=>{const q=norm(search);const match=addresses.find(a=>a.includes(q));if(q&&match)setSelected(match);};
  const selectedDetails=useMemo(()=>scoped.filter(e=>e.from===selected||e.to===selected).slice(0,20),[scoped,selected]);
- const currentEdge=selectedDetails.find(e=>e.id===selectedEdge);
+ const currentEdge=scoped.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:scoped.filter(e=>e.to===selected).length,outgoing:scoped.filter(e=>e.from===selected).length,peers:new Set(scoped.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[scoped,selected]);
  return <section ref={shell} className={'cs-universe overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]'+(wide?' cs-wide':'')}>
   <div className="cs-tools">
     <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}>{wide?'Exit fullscreen':'Fullscreen'}</button>
     <button aria-pressed={cluster} onClick={()=>setCluster(!cluster)}>{cluster?'Radial layout':'Cluster by hub'}</button>
-    <Tools {...{edges:scoped,root,addresses,selected,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen}}/>
+    <Tools {...{edges:scoped,root,addresses,selected,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen:name=>{if(sample)play(false);setOpen(name)}}}/>
   </div>
   <History {...{rows:timeline.rows,mode:timeline.mode,count,seek,playing,toggle,speed,setSpeed}}/>
-  {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Open Report studio to export the sample investigation'}</div>}
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
+  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
   <div className="grid lg:grid-cols-[minmax(0,1fr)_310px]"><div className="relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
     const box=event.currentTarget.getBoundingClientRect();
     const hit=projected.current.filter(p=>visibleSet.has(p.id)&&Math.hypot(p.x-event.clientX+box.left,p.y-event.clientY+box.top)<=Math.max(10,p.hitRadius||0)).sort((a,b)=>b.depth-a.depth)[0];
     if(hit&&onExpandAddress&&!expandingAddress&&hit.id!==root&&!expandedAddresses.includes(hit.id))onExpandAddress(hit.id);
-  }} onPointerLeave={()=>{hoverPointer.current=null;}} onPointerDown={e=>{hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300">Drag to orbit · Scroll to zoom · Tap to focus · Particles show direction</p></div><div className="pointer-events-none absolute bottom-4 left-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · not risk</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
+  }} onPointerLeave={()=>{hoverPointer.current=null;}} onPointerDown={e=>{hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300">Drag to orbit · Scroll to zoom · Tap to focus · {sample?"Sample flows":"Double-click to expand"} · Particles show direction</p></div><div className="pointer-events-none absolute bottom-4 left-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · not risk</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
    <aside className="cs-graph-inspector space-y-4 border-t border-slate-700 p-5 lg:border-l lg:border-t-0"><h3 className="text-lg font-semibold text-white">Evidence inspector</h3>{selected&&selectedVisible?<><p className="break-all font-mono text-xs text-cyan-300">{selected}</p><WalletCard id={selected} edges={scoped} context={nodeContext[selected]} sample={sample}/>{!sample&&<div className="rounded-xl border border-cyan-400/20 p-3"><p className="text-xs text-slate-400">Current ETH balance · provider query</p>{loading?<p>Loading balance…</p>:balance?.unavailable?<p className="text-amber-300">Provider unavailable</p>:balance?<p className="text-2xl font-semibold text-white">{Number(balance.balance_eth??balance.eth??0).toLocaleString(undefined,{maximumFractionDigits:8})} ETH</p>:<p>Not requested</p>}</div>}<div className="grid grid-cols-2 gap-2 text-sm text-slate-300"><p>Incoming: {metrics.incoming}</p><p>Outgoing: {metrics.outgoing}</p><p>Peers: {metrics.peers}</p></div>{selectedDetails.length>0&&<div className="space-y-2 border-t border-slate-700 pt-3"><p className="text-xs font-semibold uppercase tracking-widest text-slate-400">Select directed transfer · {selectedDetails.length} shown</p><div className="cs-edge-list">{selectedDetails.map(e=><button type="button" key={e.id} aria-pressed={currentEdge?.id===e.id} onClick={()=>setSelectedEdge(currentEdge?.id===e.id?null:e.id)} className={`cs-edge-choice ${currentEdge?.id===e.id?'cs-edge-choice-active':''}`}><span>{e.from===selected?'OUT →':'← IN'} · {e.asset}</span><span className="font-mono">{short(e.tx.hash)}</span></button>)}</div></div>}{currentEdge&&<div className="cs-edge-evidence" aria-live="polite"><p className="cs-section-kicker">SELECTED EDGE / SOURCE RECORD</p><p><strong>From</strong><span>{short(currentEdge.from)}</span></p><p><strong>To</strong><span>{short(currentEdge.to)}</span></p><p><strong>Asset</strong><span>{currentEdge.asset}</span></p><p><strong>Amount</strong><span>{amount(currentEdge)}</span></p><p><strong>Block</strong><span>{block(currentEdge)}</span></p>{!sample&&<a href={('https://etherscan.io/tx/'+currentEdge.tx.hash)} target="_blank" rel="noopener noreferrer">Verify transaction evidence ↗</a>}</div>}{onExpandAddress&&selected!==root&&!expandedAddresses.map(norm).includes(selected)&&<button type="button" disabled={Boolean(expandingAddress)} onClick={()=>onExpandAddress(selected)} className="primary-button w-full">Expand observed hop</button>}{!sample&&<a href={'https://etherscan.io/address/'+selected} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Verify on Etherscan ↗</a>}<button type="button" className="secondary-button w-full" onClick={()=>setIsolate(v=>!v)}>{isolate?'Show full graph':'Isolate wallet'}</button></>:<p className="text-sm text-slate-400">Select a bubble, then select a directed transfer to inspect its source record, amount and block.</p>}<p className="text-xs leading-5 text-slate-500">Arrows in this inspector indicate sender → recipient. Animated particles illustrate recorded direction, not live activity. Neither proximity nor risk implies ownership or wrongdoing.</p></aside>
   </div></section>;
 }

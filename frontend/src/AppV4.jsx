@@ -113,6 +113,50 @@ function Investigation() {
   </main></div>;
 }
 
+function NetworkScene({ investigation }) {
+  const [paused, setPaused] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true);
+  return <figure className={'cs-scene'+(paused?' is-paused':'')+(investigation?' is-case':'')}>
+    <svg viewBox="0 0 540 300" aria-hidden="true" focusable="false">
+      <defs>
+        <radialGradient id="cs-corona">
+          <stop stopColor="#51ceff" stopOpacity=".58"/><stop offset=".41" stopColor="#137ac2" stopOpacity=".24"/><stop offset="1" stopColor="#094a9d" stopOpacity="0"/>
+        </radialGradient>
+        <linearGradient id="cs-crystal" x2=".9" y2="1">
+          <stop stopColor="#fff"/><stop offset=".55" stopColor="#93f5ff"/><stop offset="1" stopColor="#4089ed"/>
+        </linearGradient>
+        <linearGradient id="cs-trail"><stop stopColor="#558eff" stopOpacity="0"/><stop offset=".6" stopColor="#50dcff"/><stop offset="1" stopColor="#caffff"/></linearGradient>
+        <pattern id="cs-field" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#92cbff" opacity=".26"/></pattern>
+      </defs>
+      <rect width="540" height="300" fill="url(#cs-field)"/>
+      <g transform="translate(279 145)">
+        <circle r="208" fill="url(#cs-corona)"/>
+        {[85,107,112,141,178,215].map((r,i)=><circle key={r} r={r} fill="none" stroke="#86deff" strokeWidth={i===2?3:.7} strokeDasharray={i%2?'2 6':'1 0'} opacity={i<3?.32:.13}/>)}
+        <g className="cs-rotate">
+          {Array.from({length:72},(_,i)=><path key={i} transform={'rotate('+i*5+')'} d={i%6?'M0 -118v4':'M0 -123v10'} stroke="#8de4ff" opacity={i%6?.32:.85}/>)}
+          <path d="M-107 0A107 107 0 0 1 0 -107" fill="none" stroke="url(#cs-trail)" strokeWidth="2"/>
+          <circle cy="-107" r="3" fill="white"/>
+        </g>
+        {[-19,22,-41].map((angle,i)=><g key={angle} transform={'rotate('+angle+')'}>
+          <ellipse rx={221-i*21} ry={43+i*12} pathLength="100" stroke={i===1?'#ffad72':'#55dafa'} strokeOpacity=".44" fill="none" strokeWidth=".8"/>
+          <ellipse className="cs-orbit" rx={221-i*21} ry={43+i*12} pathLength="100" stroke={i===1?'#ffb681':'#abfbff'} fill="none" strokeWidth="2" strokeLinecap="round" strokeDasharray="0.4 9.6 4 36" style={{animationDuration:(12+i*6)+'s'}}/>
+          <circle cx={i===1?-200:221-i*21} r="3.6" fill={i===1?'#ffaf72':'#a2faff'}/>
+        </g>)}
+        <g className="cs-eth" stroke="#a3eaff" strokeWidth=".65" strokeLinejoin="round">
+          <path d="M0 -76L-44 0 0 -20Z" fill="url(#cs-crystal)"/>
+          <path d="M0 -76L44 0 0 -20Z" fill="#438dd6"/>
+          <path d="M0 -20L-44 0 0 25Z" fill="#4cbce7"/>
+          <path d="M0 -20L44 0 0 25Z" fill="#19478f"/>
+          <path d="M0 35L-44 10 0 77Z" fill="url(#cs-crystal)"/>
+          <path d="M0 35L44 10 0 77Z" fill="#377dcc"/>
+        </g>
+      </g>
+    </svg>
+    <button type="button" className="cs-motion" onClick={()=>setPaused(value=>!value)} aria-label={paused?'Play decorative simulation':'Pause decorative simulation'}>
+      <span aria-hidden="true">{paused?'▶':'Ⅱ'}</span> {paused?'Play':'Pause'} simulation
+    </button>
+  </figure>;
+}
+
 export default function AppV4() {
   const [workspace, setWorkspace] = useState('monitor');
   const areas = [
@@ -175,9 +219,10 @@ export default function AppV4() {
               <p className="cs-overline">CHAIN INTELLIGENCE <span aria-hidden="true">/</span> {workspace === 'monitor' ? 'LIVE OBSERVATION' : 'CASE WORKSPACE'}</p>
               <h1>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</h1>
               <p>{workspace === 'monitor'
-                ? 'Review recent Ethereum transfers, prioritize signals, and inspect the underlying evidence.'
-                : 'Follow observed transactions, examine counterparties, and verify each claim against source evidence.'}</p>
+                ? 'Track Ethereum transfers and inspect the evidence behind each signal.'
+                : 'Trace transfers between wallets and verify them against source records.'}</p>
             </div>
+            <NetworkScene investigation={workspace === 'investigate'} />
             <span className="cs-intro-tag">{workspace === 'monitor' ? 'Recent blocks · verify freshness' : 'Observed transfers only'}</span>
           </div>
           {workspace === 'investigate' && <Investigation />}

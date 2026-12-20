@@ -32,3 +32,15 @@ async def test_successful_generation():
     provider._cooldown_until = 0
     assert await provider.generate("test") == "Clear evidence"
     provider.client.chat.completions.create.assert_awaited_once()
+
+
+def test_sdk_retry_and_key_rotation(monkeypatch):
+    constructor = MagicMock(side_effect=lambda **kw: MagicMock(api_key=kw["api_key"]))
+    monkeypatch.setattr(module, "AsyncGroq", constructor)
+    monkeypatch.setattr(module, "_provider", None)
+    first = module.get_groq_provider("test-one", "test")
+    assert module.get_groq_provider("test-one", "test") is first
+    assert module.get_groq_provider("test-two", "test") is not first
+    assert constructor.call_count == 2
+    assert constructor.call_args.kwargs["max_retries"] == 0
+    assert constructor.call_args.kwargs["timeout"] == 10.0

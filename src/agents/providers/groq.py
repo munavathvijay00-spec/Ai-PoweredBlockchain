@@ -24,7 +24,8 @@ class GroqProvider:
     def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
         if AsyncGroq is None:
             raise ImportError("groq package not installed")
-        self.client = AsyncGroq(api_key=api_key)
+        # Application-level cooldown must see the first rate limit.
+        self.client = AsyncGroq(api_key=api_key, max_retries=0, timeout=10.0)
         self.model = model
         self._cooldown_until = 0.0
         self._request_lock = asyncio.Lock()
@@ -91,6 +92,7 @@ _provider: Optional[GroqProvider] = None
 
 def get_groq_provider(api_key: str, model: str = DEFAULT_MODEL) -> GroqProvider:
     global _provider
-    if _provider is None or _provider.model != model:
+    if (_provider is None or _provider.model != model
+            or _provider.client.api_key != api_key):
         _provider = GroqProvider(api_key=api_key, model=model)
     return _provider

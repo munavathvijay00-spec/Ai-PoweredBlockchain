@@ -66,3 +66,40 @@ test('bounded empty evidence remains an explicit empty state', async ({ page }) 
   await page.getByRole('button',{name:'Investigate wallet'}).click();
   await expect(page.getByText('No graphable indexed transfers are currently available for this wallet.')).toBeVisible({timeout:30000});
 });
+
+test('wallet sample, abstention, local answer and evidence link agree', async ({page}) => {
+  const wallet = '0x' + '1'.repeat(40);
+  const peer = '0x' + '2'.repeat(40);
+  const hash = '0x' + 'a'.repeat(64);
+  const quality = {source:'indexed_provider', accepted:1, scanned:1, missing_time:0, truncated:true};
+  let question;
+  await page.route('**/api/**', route => {
+    const url = route.request().url();
+    let json = {};
+    if (url.includes('/fund-flow')) json = {directed_paths:[],token_flow:{edges:[],assets:[]},entity_exposures:[],flow_summary:{}};
+    if (url.includes('/indexed-graph')) json = {root:wallet,nodes:[{id:wallet},{id:peer}],edges:[
+      {source:peer,target:wallet,tx_hash:hash,value:'1',asset:'ETH',category:'external'}
+    ]};
+    if (url.includes('/copilot')) json = {quality,ai_used:false,claims:[],mode:'provider_not_configured',
+      evidence_contract:{incoming_records:1,outgoing_records:0,unique_counterparties:1,findings:[]},
+      behavior:{status:'insufficient_history',active_blocks:1,minimum_blocks:62}};
+    if (url.includes('/question')) {
+      question = route.request().postDataJSON();
+      json = {task:'summary',mode:'local',text:'One observed incoming transfer.',hashes:[hash],quality};
+    }
+    return route.fulfill({json});
+  });
+  await openInvestigation(page);
+  await page.getByRole('textbox',{name:'Ethereum wallet address'}).fill(wallet);
+  await page.getByRole('button',{name:'Investigate wallet'}).click();
+  const panel = page.getByRole('region',{name:'Wallet intelligence',exact:true});
+  await expect(panel).toContainText('No anomaly score yet');
+  await expect(panel).toContainText('Rules only');
+  await panel.getByRole('button',{name:'Data quality'}).click();
+  await expect(panel).toContainText('query capped');
+  await panel.getByRole('button',{name:'Ask',exact:true}).click();
+  await panel.getByRole('button',{name:'Summarize this wallet'}).click();
+  await expect(panel).toContainText('One observed incoming transfer.');
+  expect(question.use_provider).toBe(false);
+  await expect(panel.getByRole('link')).toHaveAttribute('href','https://etherscan.io/tx/'+hash);
+});

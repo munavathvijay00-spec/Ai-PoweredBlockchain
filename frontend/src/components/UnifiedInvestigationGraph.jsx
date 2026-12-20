@@ -353,7 +353,8 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
       asset: edge.asset || 'ETH',
       category: edge.category || 'external',
       risk_score: edge.risk_score,
-      block_number: edge.block_number,
+      block_number: edge.block_number ?? (edge.block_number_hex ? Number(edge.block_number_hex) : null),
+      unique_id: edge.unique_id,
       timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));
@@ -365,7 +366,8 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
       asset: edge.asset,
       category: 'erc20',
       risk_score: edge.risk_score,
-      block_number: edge.block_number,
+      block_number: edge.block_number ?? (edge.block_number_hex ? Number(edge.block_number_hex) : null),
+      unique_id: edge.unique_id,
       timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));

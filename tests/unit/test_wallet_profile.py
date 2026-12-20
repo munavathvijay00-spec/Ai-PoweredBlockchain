@@ -58,3 +58,13 @@ def test_rejects_unsupported_identity_and_hash():
     for text in ["The wallet owns the other wallet.", "Check "+event(9)["tx_hash"],"Sent 155 transfers."]:
         payload=dict(summary=dict(text=text,finding_ids=["F1"]),claims=[],uncertainty="Review")
         assert not validate_wallet_payload(payload,contract)["grounded"]
+
+
+def test_indexed_provider_sample():
+    from src.ml.wallet_profile import indexed_rows
+    item = dict(hash="0x"+"b"*64, from_address=A, to_address=ROOT, unique_id="log1",
+                block_number_hex="0x20", category="erc20", raw_contract={"address": B},
+                metadata={"blockTimestamp": "2025-01-01T00:00:00Z"})
+    rows, quality = prepare(ROOT, indexed_rows([item, item, dict(item, unique_id="log2", metadata=None)]))
+    assert len(rows) == 2 and quality["missing_time"] == 1
+    assert rows[0]["contract_address"] == B and rows[0]["block_number"] == 32

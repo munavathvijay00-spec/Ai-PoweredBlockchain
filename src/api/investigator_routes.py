@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+from src.api.indexed_transfer_routes import indexed_sample
 from pydantic import BaseModel, Field
 
-from src.ml.wallet_profile import prepare, profile, MIN_BLOCKS
+from src.ml.wallet_profile import indexed_rows, prepare, profile, MIN_BLOCKS
 from src.agents.wallet_questions import plan, answer
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -42,6 +43,16 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Wallet evidence cache unavailable") from exc
     source = "provider_cache"
+    more = False
+    if not rows:
+        try:
+            sample = await asyncio.wait_for(indexed_sample(wallet), timeout=9)
+        except (HTTPException, asyncio.TimeoutError):
+            sample = {}
+        if sample.get("transfers"):
+            rows = indexed_rows(sample["transfers"])
+            source = "indexed_provider"
+            more = bool(sample.get("incoming_next_page_key") or sample.get("outgoing_next_page_key"))
     if not rows:
         # Keep windows separate: do not count one event twice across providers.
         rows = await repo.db.fetch(
@@ -57,7 +68,7 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
         source = "retained_native"
     clean, quality = prepare(wallet, rows[:limit])
     quality["source"] = source
-    quality["truncated"] = len(rows) > limit
+    quality["truncated"] = more or len(rows) > limit
     analysis = analyze_wallet(wallet, clean, rapid_minutes=rapid_minutes)
     return wallet, clean, quality, analysis
 
@@ -99,7 +110,7 @@ async def wallet_ai_investigation(
     wallet, analysis, result, citations = await _investigate(address, limit, rapid_minutes, repo)
     return {
         "address": wallet,
-        "analysis_scope": "cached evidence only",
+        "analysis_scope": "sampled evidence only",
         "forensic_finding_count": analysis.get("finding_count", 0),
         "investigation": result,
         "citations": citations,
@@ -145,7 +156,7 @@ async def investigation_copilot(
         "ai_used": bool(result.get("ai_used")),
         "grounded": bool(result.get("grounded")),
         "claims": claims,
-        "uncertainty": payload.get("uncertainty") or "Output is limited to cached evidence and deterministic findings.",
+        "uncertainty": payload.get("uncertainty") or "Output is limited to sampled evidence and deterministic findings.",
         "evidence_contract": result.get("evidence_contract"),
         "coverage": {"records_examined": analysis.get("record_count", 0), "full_chain_completeness_claimed": False},
     }
@@ -168,4 +179,4 @@ async def wallet_question(
     task, mode = await plan(body.question, body.previous, body.use_provider)
     model = await _model(wallet, clean) if task == "activity" else {}
     return {**answer(task, wallet, clean, analysis, quality, model), "mode": mode,
-            "quality": quality, "scope": "Latest cached wallet sample, independent of graph filters"}
+            "quality": quality, "scope": "Latest sampled wallet sample, independent of graph filters"}

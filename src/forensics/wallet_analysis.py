@@ -1,6 +1,6 @@
 """Evidence-backed temporal graph analytics for investigated Ethereum wallets.
 
-All findings are descriptive observations over cached provider evidence. They are not
+All findings are descriptive observations over sampled transfer evidence. They are not
 fraud verdicts, ownership inference, taint propagation, or attribution. Asset amounts are
 compared only within the same canonical asset key.
 """
@@ -194,7 +194,7 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
                 asset_key=asset_key, window_minutes=rapid_minutes,
             )
 
-    # Branch reconvergence uses observed two-hop cached evidence only: the root sends to two
+    # Branch reconvergence uses observed two-hop sampled evidence only: the root sends to two
     # or more distinct first-hop branches and those branches later send to one same address.
     # Store both legs of each supported path. A matching symbol is insufficient.
     first = {}
@@ -254,7 +254,7 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
         ],
         "findings": findings,
         "finding_count": len(findings),
-        "scope": "Observed cached provider evidence only; two-hop findings require overlapping cached evidence for the involved addresses.",
+        "scope": "Observed sampled transfer evidence only; two-hop findings require overlapping sampled evidence for the involved addresses.",
         "limitations": [
             "No finding proves ownership, intent, criminality, sanctions exposure, laundering, or taint.",
             "Amounts are never aggregated across different canonical assets.",

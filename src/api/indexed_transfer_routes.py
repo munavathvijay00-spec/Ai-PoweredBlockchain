@@ -3,6 +3,8 @@
 Not a complete wallet history. No fabricated events, no provenance inference.
 """
 import asyncio
+from collections import OrderedDict
+from time import monotonic
 import re
 from urllib.parse import urlsplit
 
@@ -235,6 +237,28 @@ async def wallet_indexed_transfers(
     }
 
 
+_samples = OrderedDict()
+_sample_locks = [asyncio.Lock() for _ in range(32)]
+
+
+async def indexed_sample(address, count=50, outgoing=None, incoming=None,
+                         include_outgoing=True, include_incoming=True, internal=True, nfts=True):
+    key = address.lower()
+    if count != 50 or outgoing or incoming or not all((include_outgoing, include_incoming, internal, nfts)):
+        return await wallet_indexed_transfers(address, count, outgoing, incoming,
+                                              include_outgoing, include_incoming, internal, nfts)
+    async with _sample_locks[hash(key) % len(_sample_locks)]:
+        cached = _samples.get(key)
+        if cached and cached[0] > monotonic():
+            return cached[1]
+        result = await wallet_indexed_transfers(key, 50, None, None, True, True, True, True)
+        _samples[key] = (monotonic() + 45, result)
+        _samples.move_to_end(key)
+        if len(_samples) > 32:
+            _samples.popitem(last=False)
+        return result
+
+
 @router.get("/{address}/indexed-graph")
 async def wallet_indexed_graph(
     address: str,
@@ -246,7 +270,7 @@ async def wallet_indexed_graph(
     repo: TransactionRepository = Depends(get_transaction_repo),
 ):
     """One-hop, evidence-backed graph enriched only with verified stored entity rows."""
-    result = await wallet_indexed_transfers(
+    result = await indexed_sample(
         address,
         per_direction,
         outgoing_page_key,
@@ -276,6 +300,8 @@ async def wallet_indexed_graph(
             "token_id": transfer.get("token_id"),
             "raw_contract": transfer.get("raw_contract"),
             "block_number_hex": transfer.get("block_number_hex"),
+            "block_timestamp": (transfer.get("metadata") or {}).get("blockTimestamp"),
+            "unique_id": transfer.get("unique_id"),
             "evidence_url": transfer.get("evidence_url"),
             "relationship": "indexed_transfer",
         })

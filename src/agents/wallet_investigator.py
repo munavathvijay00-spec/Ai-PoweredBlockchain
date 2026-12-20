@@ -54,7 +54,7 @@ def deterministic_wallet_report(contract: dict[str, Any]) -> str:
     findings = contract.get("findings") or []
     if not findings:
         return (
-            f"Observed {contract.get('record_count', 0)} cached transfer records for the investigated wallet. "
+            f"Observed {contract.get('record_count', 0)} sampled transfer records for the investigated wallet. "
             "No supported forensic pattern was identified in the currently loaded evidence; absence of a finding is not evidence of benign activity."
         )
     parts = []
@@ -235,7 +235,7 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
         }
     # Replace free-form caveats with a trusted statement; do not publish uncited prose.
     if isinstance(parsed, dict) and isinstance(parsed.get("uncertainty"), str) and parsed["uncertainty"].strip():
-        parsed["uncertainty"] = "Only cached records were examined. These observations cannot establish ownership, intent or fraud."
+        parsed["uncertainty"] = "Only sampled records were examined. These observations cannot establish ownership, intent or fraud."
     validation = validate_wallet_payload(parsed, contract)
     if not validation.get("grounded"):
         return {

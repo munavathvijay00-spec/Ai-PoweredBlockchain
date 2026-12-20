@@ -77,7 +77,7 @@ def answer(task, wallet, rows, analysis, quality, model):
             refs.extend(peers[peer][:2])
     elif task == "patterns":
         findings = analysis.get("findings", [])
-        text = " ".join(f["explanation"] for f in findings[:3]) or "No supported pattern in these cached transfers. This cannot establish safety."
+        text = " ".join(f["explanation"] for f in findings[:3]) or "No supported pattern in these sampled transfers. This cannot establish safety."
         for finding in findings[:3]:
             refs.extend(r["tx_hash"] for r in finding["evidence"][:3])
     elif task == "summary":
@@ -86,7 +86,7 @@ def answer(task, wallet, rows, analysis, quality, model):
                 f"The pattern rules produced {analysis['finding_count']} findings.")
         refs = [r["tx_hash"] for r in rows[:5]]
     elif task == "coverage":
-        text = (f"Of {quality['scanned']} cached rows, {quality['accepted']} were accepted. "
+        text = (f"Of {quality['scanned']} sampled rows, {quality['accepted']} were accepted. "
                 f"{quality['duplicates']} duplicate rows, {quality['self_transfers']} self transfers and "
                 f"{quality['invalid']} invalid rows were excluded. {quality['missing_time']} accepted rows lack timestamps. "
                 "This is a limited sample, not complete chain history.")

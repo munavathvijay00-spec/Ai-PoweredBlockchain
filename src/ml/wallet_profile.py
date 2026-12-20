@@ -14,6 +14,21 @@ FEATURES = ("Transfers", "Distinct peers", "Outgoing share", "New peer share",
             "Blocks since activity", "Asset count", "Largest peer share")
 
 
+def indexed_rows(transfers):
+    rows = []
+    for t in transfers:
+        try:
+            block = int(t.get("block_number_hex"), 16)
+        except (ValueError, TypeError):
+            block = None
+        meta, contract = t.get("metadata"), t.get("raw_contract")
+        rows.append(dict(t, tx_hash=t.get("hash"), provider_unique_id=t.get("unique_id"),
+                         block_number=block, value_text=str(t.get("value") or 0) if t.get("value") is not None else None,
+                         block_timestamp=meta.get("blockTimestamp") if isinstance(meta, dict) else None,
+                         contract_address=contract.get("address") if isinstance(contract, dict) else None))
+    return sorted(rows, key=lambda row: row["block_number"] or 0, reverse=True)
+
+
 def prepare(wallet, rows):
     """Prefer one copy per provider event while preserving separate logs in one tx."""
     seen, accepted = set(), []
@@ -104,7 +119,7 @@ def profile(wallet, rows):
     n = len({r["block_number"] for r in rows if r.get("block_number")})
     result = dict(model="Isolation Forest", version="wallet-block-v1", active_blocks=n,
                   minimum_blocks=MIN_BLOCKS, status="insufficient_history",
-                  interpretation="Relative to this wallet's cached active blocks. Not a fraud probability.")
+                  interpretation="Relative to this wallet's sampled active blocks. Not a fraud probability.")
     if n < MIN_BLOCKS:
         return result
     vectors = tuple(o[1] for o in observations_list[-601:])

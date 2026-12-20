@@ -1,3 +1,4 @@
+import {StudioNav} from './components/StudioNav';
 import { lazy, Suspense, useState } from 'react';
 const App = lazy(() => import('./App.jsx'));
 const UnifiedInvestigationGraph = lazy(() => import('./components/UnifiedInvestigationGraph.jsx'));
@@ -83,6 +84,7 @@ function Investigation() {
 
   async function investigate(event) {
     event.preventDefault();
+    if(loading)return;
     const target = address.trim();
     if (!VALID.test(target)) { setError('Enter a valid Ethereum address.'); return; }
     setLoading(true); setError(''); setWallet(target.toLowerCase()); setFlow(null); setReport(null); setCoverage(null); setCopilot(null);
@@ -104,7 +106,7 @@ function Investigation() {
     {!wallet && <section className="cs-intro-steps" aria-label="Investigation process"><div className="cs-step"><span>01</span><strong>Find a wallet</strong><p>Search a valid Ethereum address to establish the investigation scope.</p></div><div className="cs-step"><span>02</span><strong>Inspect the network</strong><p>Review observed transfer paths, amounts, assets and connected addresses.</p></div><div className="cs-step"><span>03</span><strong>Verify evidence</strong><p>Open individual transaction references and check coverage limitations.</p></div></section>}
     {wallet && <WorkflowRail hasEvidence={Boolean(flow)} />}
     {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">AI findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length || 0}</p></div></section>}
-    {wallet && <section className="cs-featured-graph" aria-label="Investigation graph workspace"><div className="cs-featured-graph-heading"><div><span className="cs-graph-eyebrow">NETWORK ANALYSIS</span><h2>Observed fund-flow network</h2></div><p>Connections represent recorded transfers, not common ownership.</p></div><Suspense fallback={<div className="panel p-6" role="status">Loading investigation graph…</div>}><UnifiedInvestigationGraph wallet={wallet} fundFlow={flow} /></Suspense></section>}
+    {wallet && <section className="cs-featured-graph" aria-label="Investigation graph workspace"><div className="cs-featured-graph-heading"><div><span className="cs-graph-eyebrow">NETWORK ANALYSIS</span><h2>Observed fund-flow network</h2></div><p>Connections represent recorded transfers, not common ownership.</p></div><Suspense fallback={<div className="panel p-6" role="status">Loading investigation graph…</div>}><UnifiedInvestigationGraph key={wallet} ai={copilot} wallet={wallet} fundFlow={flow} /></Suspense></section>}
     {wallet && <IntelligenceBrief wallet={wallet} flow={flow} report={report} coverage={coverage} copilot={copilot} />}
     {flow && <InvestigationTimeline tokenFlow={flow.token_flow} />}
     {flow && <TransactionSemanticEvidence findings={flow.transaction_semantics || []} />}
@@ -209,7 +211,7 @@ export default function AppV4() {
             <strong>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</strong>
           </div>
           <div className="cs-topbar-meta"><span className="cs-topbar-dot" aria-hidden="true" /> Ethereum mainnet <span className="cs-topbar-divider" /> Research prototype</div>
-        </header>
+        <StudioNav setWorkspace={setWorkspace}/></header>
         <div className="cs-mobile-navigation" aria-label="Workspace navigation">
           {areas.map(area => <button key={area.id} type="button" className={workspace === area.id ? 'cs-mobile-active' : ''} aria-current={workspace === area.id ? 'page' : undefined} onClick={() => setWorkspace(area.id)}>{area.title}</button>)}
         </div>

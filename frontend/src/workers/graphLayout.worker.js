@@ -1,6 +1,6 @@
 // Deterministic bounded layout; entirely off the browser's UI thread.
 const hash = text => { let h=2166136261; for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0; };
-function layout({addresses,links,root}) {
+function layout({addresses,links,root,cluster}) {
   const count=addresses.length;
   const byId=new Map(addresses.map((a,i)=>[a,i]));
   const degree=new Uint32Array(count);
@@ -24,6 +24,30 @@ function layout({addresses,links,root}) {
     positions[i*3+1]=Math.sin(angle)*radius*.82;
     positions[i*3+2]=((hash(a+'z')%1000)/1000-.5)*Math.min(170,75+ring*18);
   });
+  // Group direct neighbors around their busiest non-root hub.
+  if(cluster){
+    const hubs=sorted.filter(row=>row.d>1).slice(0,8);
+    const centers=new Map(hubs.map(({i},n)=>[i,n]));
+    const owners=new Map();
+    for(const [a,b] of pairs){
+      for(const [node,hub] of [[a,b],[b,a]]){
+        if(node===rootIndex||centers.has(node)||!centers.has(hub))continue;
+        if(!owners.has(node)||degree[hub]>degree[owners.get(node)])owners.set(node,hub);
+      }
+    }
+    const seen=new Map();
+    for(const {i} of sorted){
+      const owner=owners.get(i)??i;
+      const slot=centers.get(owner);
+      if(slot===undefined)continue;
+      const theta=slot*2*Math.PI/hubs.length;
+      const n=seen.get(owner)||0,dist=i===owner?0:58*Math.sqrt(n+1);
+      if(i!==owner)seen.set(owner,n+1);
+      positions[i*3]=205*Math.cos(theta)+dist*Math.cos(n*2.4);
+      positions[i*3+1]=205*Math.sin(theta)+dist*Math.sin(n*2.4);
+      positions[i*3+2]=Math.sin(theta*2)*75+positions[i*3+2]*.45;
+    }
+  }
   // Approximate local collision relaxation: 16 passes, spatial hash, O(n) average.
   const cellSize=65;
   for(let pass=0;pass<16;pass++){

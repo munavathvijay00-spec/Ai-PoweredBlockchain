@@ -284,7 +284,7 @@ function ExplainableFindings({ fundFlow }) {
   </section>;
 }
 
-export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
+export default function UnifiedInvestigationGraph({ wallet, fundFlow, ai }) {
   const [graph, setGraph] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -349,6 +349,7 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
       from_address: edge.source,
       to_address: edge.target,
       value: edge.value ?? edge.value_wei,
+      unit: edge.value==null&&edge.value_wei!=null?'wei':undefined,
       asset: edge.asset || 'ETH',
       category: edge.category || 'external',
       risk_score: edge.risk_score,
@@ -365,7 +366,7 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
       category: 'erc20',
       risk_score: edge.risk_score,
       block_number: edge.block_number,
-      timestamp: edge.block_timestamp,
+      timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));
     return records;
@@ -429,7 +430,7 @@ export default function UnifiedInvestigationGraph({ wallet, fundFlow }) {
 
     {!loading && transactions.length > 0 && <Suspense fallback={<div className="panel p-6 text-sm text-slate-300" role="status">Loading 3D bubble investigation map…</div>}>
       <BubbleInvestigationGraph
-        transactions={transactions}
+        transactions={transactions} ai={ai}
         rootAddress={wallet}
         onExpandAddress={expandAddress}
         expandingAddress={expandingAddress}

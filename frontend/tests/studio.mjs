@@ -1,0 +1,16 @@
+import {strict as assert} from 'node:assert';
+import {sequence,route,grouped,timeOf,verify} from '../src/components/studioData.js';
+const edges=[['a','b'],['b','c'],['c','a'],['c','d']].map(([from,to],i)=>({from,to,id:i,tx:{timestamp:1700000000-i,block_number:10+i}}));
+assert.deepEqual(route(edges,'a','d').map(e=>e.id),[0,1,3]);
+assert.deepEqual(route(edges,'d','a'),[]);
+assert.deepEqual(route(edges.slice(0,2),'a','d'),[]);
+assert.equal(grouped(edges,'c').length,3);
+assert.equal(sequence(edges).rows[0].id,3);
+assert.equal(sequence(edges).mode,'Time');
+delete edges[0].tx.timestamp;
+assert.equal(sequence(edges).mode,'Block');
+delete edges[0].tx.block_number;
+assert.equal(sequence(edges).mode,'Record');
+assert.equal(timeOf({timestamp:'bad'}),null);
+assert.equal(verify('DEMO-1'),null);
+assert.equal(timeOf({timestamp:'2023-11-14T22:13:20Z'}),1700000000000);

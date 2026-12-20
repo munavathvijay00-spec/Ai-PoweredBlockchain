@@ -137,7 +137,7 @@ export const api = {
     return request(`/wallets/${encodeURIComponent(address)}/transfers?${params}`, 25000);
   },
   getWalletGraph: (address, cursors = {}) => {
-    const params = new URLSearchParams({ per_direction: '50' });
+    const params = new URLSearchParams({ per_direction: '50', history: 'true' });
     if (cursors.outgoing) params.set('outgoing_page_key', cursors.outgoing);
     if (cursors.incoming) params.set('incoming_page_key', cursors.incoming);
     return request(`/wallets/${encodeURIComponent(address)}/indexed-graph?${params}`, 25000);

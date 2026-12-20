@@ -23,6 +23,7 @@ def indexed_rows(transfers):
             block = None
         meta, contract = t.get("metadata"), t.get("raw_contract")
         rows.append(dict(t, tx_hash=t.get("hash"), provider_unique_id=t.get("unique_id"),
+                         evidence_key=t.get("unique_id"),
                          block_number=block, value_text=str(t.get("value") or 0) if t.get("value") is not None else None,
                          block_timestamp=meta.get("blockTimestamp") if isinstance(meta, dict) else None,
                          contract_address=contract.get("address") if isinstance(contract, dict) else None))

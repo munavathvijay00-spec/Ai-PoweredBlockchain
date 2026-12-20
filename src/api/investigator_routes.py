@@ -52,20 +52,24 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
     clean, quality = prepare(wallet, (rows or [])[:limit])
     if rows and quality["invalid"] == quality["scanned"]:
         rows = []
-    if not rows:
+    sample = {}
+    if not rows or len(clean) < min(100, limit):
         try:
             sample = await asyncio.wait_for(indexed_sample(wallet), timeout=8)
         except (HTTPException, asyncio.TimeoutError):
             provider_failed = True
             sample = {}
         if sample.get("transfers"):
-            rows = indexed_rows(sample["transfers"])
-            clean, quality = prepare(wallet, rows[:limit])
-            if quality["invalid"] == quality["scanned"]:
+            candidate = indexed_rows(sample["transfers"])
+            valid, stats = prepare(wallet, candidate[:limit])
+            if stats["invalid"] == stats["scanned"]:
                 provider_failed = True
-                rows = []
-            source = "indexed_provider"
-            more = bool(sample.get("incoming_next_page_key") or sample.get("outgoing_next_page_key"))
+            elif not rows or len(valid) >= len(clean):
+                rows, clean, quality = candidate, valid, stats
+                source = "indexed_provider"
+                quality["pages_loaded"] = sample.get("pages_loaded", 1)
+                quality["history_interrupted"] = sample.get("history_interrupted", False)
+                more = bool(sample.get("incoming_next_page_key") or sample.get("outgoing_next_page_key"))
     if not rows:
         # Keep windows separate: do not count one event twice across providers.
         rows = await fetch_rows(
@@ -83,6 +87,9 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
         source = "retained_native"
         more = False
         clean, quality = prepare(wallet, rows[:limit])
+    blocks = [r["block_number"] for r in clean if r.get("block_number")]
+    if blocks:
+        quality["block_range"] = [min(blocks), max(blocks)]
     quality["source"] = source
     quality["truncated"] = more or len(rows) > limit
     analysis = analyze_wallet(wallet, clean, rapid_minutes=rapid_minutes)

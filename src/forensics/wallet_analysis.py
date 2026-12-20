@@ -165,13 +165,13 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
         if len(out_targets) >= 3:
             _emit(
                 findings, "fan_out", "Observed fan-out from investigated wallet", list({_address(r["to_address"]): r for r in out_group}.values()),
-                "The investigated wallet sent the same canonical asset to at least three distinct observed recipients.",
+                f"The wallet sent one asset to {len(out_targets)} recipients across {len(out_group)} transfers. Check whether the transfers occurred together or over time.",
                 asset_key=asset_key, unique_recipients=len(out_targets), transfer_count=len(out_group),
             )
         if len(in_sources) >= 3:
             _emit(
                 findings, "fan_in", "Observed fan-in to investigated wallet", list({_address(r["from_address"]): r for r in in_group}.values()),
-                "The investigated wallet received the same canonical asset from at least three distinct observed senders.",
+                f"The wallet received {len(in_group)} transfers of one asset from {len(in_sources)} senders. Compare timestamps to distinguish a burst from recurring receipts.",
                 asset_key=asset_key, unique_senders=len(in_sources), transfer_count=len(in_group),
             )
 
@@ -245,11 +245,15 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
     for (source, target, asset_key), group in pair_rows.items():
         if "unverified-symbol:" in asset_key:
             continue
-        if len({row.get("tx_hash") for row in group if row.get("tx_hash")}) >= 3:
+        distinct = {r["tx_hash"]: r for r in group if r.get("tx_hash")}
+        if len(distinct) >= 3:
+            relation = ("The wallet sent the same asset to one peer" if source == root else
+                        "The wallet received the same asset from one peer" if target == root else
+                        "One sender transferred the same asset to one recipient")
             _emit(
-                findings, "repeated_pair", "Repeated observed transfer relationship", list({r.get("tx_hash"): r for r in group if r.get("tx_hash")}.values()),
-                "At least three distinct observed transactions connect the same sender, recipient, and canonical asset.",
-                source=source, target=target, asset_key=asset_key, transaction_count=len(group),
+                findings, "repeated_pair", "Repeated observed transfer relationship", list(distinct.values()),
+                f"{relation} in {len(distinct)} distinct transactions. Compare amounts and intervals before inferring a recurring payment.",
+                source=source, target=target, asset_key=asset_key, transaction_count=len(distinct),
             )
 
     asset_counts = Counter(row["canonical_asset_key"] for row in ordered)

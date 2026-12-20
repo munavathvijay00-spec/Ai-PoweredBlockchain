@@ -1,0 +1,53 @@
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from scripts.validate_wallet_model import evaluate
+from src.api import indexed_transfer_routes as routes
+from src.forensics.wallet_analysis import analyze_wallet
+from src.agents.wallet_investigator import build_wallet_evidence, validate_wallet_payload
+
+WALLET = "0x" + "1"*40
+PEER = "0x" + "2"*40
+
+
+def row(i):
+    return dict(from_address=WALLET, to_address=PEER, category="external",
+                block_number=i+i//4, tx_hash=f"0x{i:064x}", evidence_key=str(i))
+
+
+def test_repeated_pair_requires_distinct_hashes_and_a_specific_claim():
+    rows = [row(1), row(2), row(3), dict(row(3), evidence_key="log4")]
+    contract = build_wallet_evidence(analyze_wallet(WALLET, rows))
+    assert contract["findings"][0]["details"]["transaction_count"] == 3
+    payload = dict(summary=dict(text="Transfers moved between peers", finding_ids=["F1"]),
+                   claims=[], uncertainty="Partial")
+    assert not validate_wallet_payload(payload, contract)["grounded"]
+    payload["summary"]["text"] = "The wallet sent one asset in 3 distinct transactions."
+    assert validate_wallet_payload(payload, contract)["grounded"]
+
+
+def test_validation_ignores_future_blocks_and_requires_two_classes():
+    rows = [row(i) for i in range(1, 81)]
+    case = dict(wallet=WALLET, target_block=rows[60]["block_number"], rows=rows,
+                label=1, source="fixture")
+    assert evaluate([case])["abstentions"] == {"insufficient_history": 1}
+    case["target_block"] = rows[-1]["block_number"]
+    assert evaluate([case])["metrics"] is None
+    result = evaluate([case, dict(case, wallet=PEER, label=0)])
+    assert result["scored"] == 2 and len(result["metrics"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_cursor_overlap_repeated_cursor_and_timeout():
+    a, b = dict(unique_id="a"), dict(unique_id="b")
+    first = dict(transfers=[a], incoming_next_page_key="cursor")
+    page = dict(transfers=[a,b], incoming_next_page_key="cursor")
+    with patch.object(routes, "wallet_indexed_transfers", AsyncMock(return_value=page)) as fetch:
+        result = await routes._history(WALLET, first)
+        fetch.assert_awaited_once_with(WALLET, 50, None, "cursor", False, True, True, True)
+        assert result["transfers"] == [a,b] and result["history_interrupted"]
+        assert first["transfers"] == [a]
+        fetch.side_effect = TimeoutError()
+        partial = await routes._history(WALLET, first)
+        assert partial["history_interrupted"] and partial["transfers"] == [a]

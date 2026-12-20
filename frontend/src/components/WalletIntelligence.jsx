@@ -78,7 +78,7 @@ export default function WalletIntelligence({wallet,result,loading}){
         <div className="wi-track" aria-label="Incoming share"><i style={{width:(100*contract.incoming_records/(q.accepted||1))+'%'}}/></div>
         <div className="wi-row"><span>In {contract.incoming_records}</span><span>Out {contract.outgoing_records}</span></div>
         <p>{contract.unique_counterparties} direct peers · {q.accepted-q.missing_time} dated transfers</p>
-        <small>{q.truncated?'Sample cap reached. ':''}Limited history. Graph filters do not affect these counts.</small>
+        <small>{q.pages_loaded ? `Fetched ${q.pages_loaded} page${q.pages_loaded===1?'':'s'}. ` : ''}{q.history_interrupted?'History interrupted. ':q.truncated?'Sample cap reached. ':''}Limited history. Graph filters do not affect these counts.</small>
       </article>
       <Baseline model={result.behavior}/>
       <article>
@@ -95,6 +95,7 @@ export default function WalletIntelligence({wallet,result,loading}){
     </div>}
     {tab==='Data quality'&&<div className="wi-quality">
       {Object.entries(q).filter(([,v])=>typeof v==='number').map(([k,v])=><div key={k}><strong>{v}</strong> {human(k)}</div>)}
+      {q.block_range&&<p>Observed blocks {q.block_range.join(' – ')}. Gaps may exist.</p>}
       <p>Latest {q.scanned} rows · {human(q.source)} · {q.truncated?'query capped':'coverage not guaranteed'}. Duplicates, invalid rows and self-transfers are excluded. Missing time, block and asset counts can overlap. Unverified assets cannot support cross-transfer pattern claims.</p>
     </div>}
   </section>;

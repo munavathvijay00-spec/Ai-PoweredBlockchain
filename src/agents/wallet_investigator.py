@@ -179,26 +179,40 @@ def _schema(contract):
                            "uncertainty": {"type": "string"}}}
 
 
+def _fact(finding):
+    details = finding["details"]
+    code = finding["code"]
+    if code == "observed_return" and "elapsed_seconds" in details:
+        return f"The peer sent the same asset type back after {details['elapsed_seconds']} seconds."
+    if code == "branch_reconvergence" and "branch_count" in details:
+        return f"Transfers from {details['branch_count']} branches reached one downstream address."
+    return (finding["explanation"] or "").split(". ")[0].rstrip(".") + "."
+
+
 def _prompt(contract: dict[str, Any]) -> str:
-    # Keep transaction identifiers local. The API resolves finding IDs into citations.
-    evidence = [{"finding_id": f["finding_id"], "title": f["title"], "observation": f["explanation"],
-                 "counts": {k: v for k, v in f["details"].items() if type(v) in (int, float)}}
-                for f in contract["findings"]]
-    return """Explain the first observed pattern to a reader in plain English.
-Return only JSON with summary, claims and uncertainty. Summary must be an object
-with text and finding_ids (an array containing the first finding ID).
-For each statement cite exactly one finding. In plain language, explain why this
-pattern stands out in the sample and what evidence to check next. Use digits.
-Include the precise sender or recipient count for fan-in or fan-out, transaction
-count in distinct transactions for repeated pairs, the time window in minutes for
-forwarding, elapsed seconds for returns or branch count for reconvergence.
-Never describe a subset as the whole wallet history. Avoid speculating about motives.
-Use only numbers listed in that finding's counts. Do not total separate findings.
-Claims is an array of up to two more objects with text and finding_ids.
-Use [] if other findings repeat the same pattern. Put IDs only in finding_ids.
-Uncertainty is a short string about limited coverage. Do not infer ownership,
-intent, fraud, safety or the final destination. No links, addresses or hashes.
-Observed findings:\n""" + json.dumps(evidence, separators=(",", ":"))
+    primary = contract["findings"][0]
+    template = {"summary": {"text": "Check ...", "finding_ids": [primary["finding_id"]]},
+                "claims": [], "uncertainty": "Limited sample"}
+    return ("Write one short practical step for reviewing this transfer pattern. "
+            "Begin with Check or Compare. Explain what to look for in the linked records "
+            "and why it matters. Do not repeat the observation or add numbers, addresses, "
+            "claims of misconduct, motives or new facts. Avoid assuming amounts or timing. "
+            "Return only JSON using this exact template, replacing only the text field: "
+            + json.dumps(template) + " Observation: " + _fact(primary))
+
+
+def _attach_fact(parsed, contract):
+    """Keep the measurement local and bind the review suggestion to the first citation."""
+    if not isinstance(parsed, dict) or parsed.get("claims") != []:
+        return
+    summary = parsed.get("summary")
+    primary = contract["findings"][0]
+    if not isinstance(summary, dict) or summary.get("finding_ids") != [primary["finding_id"]]:
+        return
+    text = summary.get("text")
+    if (isinstance(text, str) and re.match(r"^(Check|Compare) ", text)
+            and not re.search(r"\d", text) and len(text.split()) >= 6):
+        summary["text"] = _fact(primary) + " " + text
 
 
 def _render(payload: dict[str, Any]) -> str:
@@ -276,6 +290,7 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
     # Replace free-form caveats with a trusted statement; do not publish uncited prose.
     if isinstance(parsed, dict) and isinstance(parsed.get("uncertainty"), str) and parsed["uncertainty"].strip():
         parsed["uncertainty"] = "Only sampled records were examined. These observations cannot establish ownership, intent or fraud."
+    _attach_fact(parsed, contract)
     validation = validate_wallet_payload(parsed, contract)
     if not validation.get("grounded"):
         return {

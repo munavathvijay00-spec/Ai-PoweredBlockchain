@@ -25,6 +25,11 @@ def test_repeated_pair_requires_distinct_hashes_and_a_specific_claim():
     assert not validate_wallet_payload(payload, contract)["grounded"]
     payload["summary"]["text"] = "The wallet sent one asset in 3 distinct transactions."
     assert validate_wallet_payload(payload, contract)["grounded"]
+    from src.agents.wallet_investigator import _attach_fact
+    payload["summary"]["text"] = "Compare timestamps to check for recurring intervals."
+    _attach_fact(payload, contract)
+    assert "3 distinct transactions" in payload["summary"]["text"]
+    assert validate_wallet_payload(payload, contract)["grounded"]
 
 
 def test_validation_ignores_future_blocks_and_requires_two_classes():

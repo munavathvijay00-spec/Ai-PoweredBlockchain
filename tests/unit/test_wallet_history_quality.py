@@ -63,8 +63,11 @@ def test_review_uses_only_local_measurements():
     rows = [dict(row(i), from_address=f"0x{i:040x}", to_address=WALLET) for i in range(1, 106)]
     contract = build_wallet_evidence(analyze_wallet(WALLET, rows))
     prompt, schema = _review_request(contract)
-    assert WALLET not in prompt and schema["required"] == ["review_step"]
+    assert WALLET not in prompt and schema["required"] == ["topic", "review_step"]
     assert _review_payload({"review_step": "Check for 99 senders in the sample."}, contract) is None
-    result = _review_payload({"review_step": "Compare adjacent blocks for closely timed deposits."}, contract)
+    result = _review_payload({"topic": "timing", "review_step": "Compare adjacent blocks for closely timed deposits."}, contract)
     assert "105 senders" in result["summary"]["text"]
     assert validate_wallet_payload(result, contract)["grounded"]
+    safe = _review_payload({"topic": "timing", "review_step": "Check 999 accounts"}, contract)
+    assert "999" not in safe["summary"]["text"]
+    assert validate_wallet_payload(safe, contract)["grounded"]

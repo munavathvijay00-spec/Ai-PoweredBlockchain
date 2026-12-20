@@ -201,28 +201,49 @@ def _prompt(contract: dict[str, Any]) -> str:
             + json.dumps(template) + " Observation: " + _fact(primary))
 
 
+def _review_options(contract):
+    code = contract["findings"][0]["code"]
+    options = {
+        "timing": "Compare block times to distinguish clustered activity from a recurring schedule.",
+        "amounts": "Compare amounts within the same asset to see whether a common amount recurs.",
+    }
+    if code in {"fan_in", "fan_out"}:
+        options["distribution"] = "Check whether a few peers account for most transfers or activity is spread evenly."
+    if code == "repeated_pair":
+        options["intervals"] = "Compare time gaps between consecutive transactions for a regular payment interval."
+    if code in {"rapid_forwarding", "observed_return"}:
+        options["sequence"] = "Check intervening transfers before linking the receipt to the later payment."
+    return options
+
+
 def _review_request(contract):
     fact = _fact(contract["findings"][0])
+    options = _review_options(contract)
     prompt = ("Given this Ethereum observation, suggest one concrete check of the transaction "
               "records that could help interpret it. Explain what to compare and why. "
               "Use one imperative sentence beginning with Check or Compare. No numbers, "
-              "identifiers, conclusions or claims about motives. Return JSON with a single "
-              "review_step string. Observation: " + fact)
-    schema = {"type": "object", "additionalProperties": False, "required": ["review_step"],
-              "properties": {"review_step": {"type": "string"}}}
+              "identifiers, conclusions or claims about motives. Return JSON with topic "
+              "and review_step. Choose the most relevant topic from these options and "
+              "write a specific review_step for that topic: " + json.dumps(options) +
+              " Observation: " + fact)
+    schema = {"type": "object", "additionalProperties": False, "required": ["topic", "review_step"],
+              "properties": {"topic": {"type": "string", "enum": list(options)},
+                             "review_step": {"type": "string"}}}
     return prompt, schema
 
 
 def _review_payload(reply, contract):
-    if not isinstance(reply, dict) or set(reply) != {"review_step"}:
+    if not isinstance(reply, dict) or set(reply) != {"topic", "review_step"}:
         return None
-    step = reply["review_step"]
-    if not isinstance(step, str) or not re.match(r"^(Check|Compare) ", step.strip(), re.I):
+    options = _review_options(contract)
+    topic = reply["topic"]
+    if not isinstance(topic, str) or topic not in options:
         return None
-    step = step.strip()
-    if re.search(r"\d", step) or len(step.split()) < 6:
-        return None
+    step = str(reply["review_step"]).strip()
     first = contract["findings"][0]
+    if (not re.match(r"^(Check|Compare) ", step, re.I) or re.search(r"\d", step)
+            or len(step.split()) < 6 or len(step) > 290):
+        step = options[topic]
     return {"summary": {"text": _fact(first) + " " + step, "finding_ids": [first["finding_id"]]},
             "claims": [], "uncertainty": "Limited sample"}
 
@@ -315,13 +336,19 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
             **base, "status": "structured_parse_rejected", "latency_ms": elapsed,
             "grounding_report": {"grounded": False, "reasons": ["invalid_json"]},
         }
+    reply = parsed
     if review_only:
-        parsed = _review_payload(parsed, contract)
+        parsed = _review_payload(reply, contract)
     # Replace free-form caveats with a trusted statement; do not publish uncited prose.
     if isinstance(parsed, dict) and isinstance(parsed.get("uncertainty"), str) and parsed["uncertainty"].strip():
         parsed["uncertainty"] = "Only sampled records were examined. These observations cannot establish ownership, intent or fraud."
     _attach_fact(parsed, contract)
     validation = validate_wallet_payload(parsed, contract)
+    if review_only and parsed and not validation.get("grounded"):
+        # Discard rejected prose entirely. Retain only a permitted topic and revalidate.
+        parsed = _review_payload({"topic": reply["topic"], "review_step": ""}, contract)
+        parsed["uncertainty"] = "Only sampled records were examined. Ownership and intent remain unknown."
+        validation = validate_wallet_payload(parsed, contract)
     if not validation.get("grounded"):
         return {
             **base, "status": "grounding_rejected", "latency_ms": elapsed,

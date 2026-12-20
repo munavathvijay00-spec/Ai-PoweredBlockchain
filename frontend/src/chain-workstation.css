@@ -733,3 +733,31 @@ html, body, #root { background: var(--cs-canvas); color: var(--cs-primary); }
   .cs-topbar { background: #20201d; }
   .cs-page-intro h1 { font-size: 27px; }
 }
+
+.cs-source-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  background: var(--cs-border);
+  border: 1px solid var(--cs-border);
+  gap: 1px;
+}
+.cs-source-strip > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 10px;
+  padding: 14px 18px;
+  background: var(--cs-surface);
+  font-size: 13px;
+}
+.cs-source-strip span { grid-column: 1; color: #c6bda9; }
+.cs-source-strip span::before { content: '●'; font-size: 10px; margin-right: 7px; }
+.cs-source-strip [data-state="Loaded"] span { color: #a9cfb1; }
+.cs-source-strip [data-state="Unavailable"] span { color: #efbd85; }
+.cs-source-strip button {
+  grid-area: 1 / 2 / 3;
+  color: #f2d694;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  min-width: 44px;
+}
+.cs-investigate-main [id] { scroll-margin-top: 90px; }

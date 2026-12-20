@@ -85,7 +85,7 @@ function EntityContext({ tx }) {
   </section>;
 }
 
-export default function TransactionModal({ tx, onClose }) {
+export default function TransactionModal({ tx, onClose, detailStatus, onRetry }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(null);
 
@@ -125,6 +125,11 @@ export default function TransactionModal({ tx, onClose }) {
       </div>
 
       <div className="space-y-5 p-6">
+        {detailStatus === 'loading' && <p role="status">Loading full transaction details…</p>}
+        {detailStatus === 'partial' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 text-sm text-amber-200">
+          Showing the list record. Full details are unavailable.
+          <button className="secondary-button" onClick={onRetry}>Retry details</button>
+        </div>}
         <section className="rounded-lg border border-[#39475d] bg-[#111b2d] p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-4"><span className="text-sm uppercase tracking-wide text-slate-400">Review score</span><span className={`text-xl font-semibold ${risk.color}`}>{score ? `${score}/100` : '—'} · {risk.text}</span></div>
           <div className="h-2.5 overflow-hidden rounded-full bg-[#0b1423]"><div className={`h-full ${risk.bar}`} style={{ width: `${Math.max(0, Math.min(100, score))}%` }} /></div>

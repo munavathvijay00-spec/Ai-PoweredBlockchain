@@ -36,7 +36,7 @@ function IntelligenceBrief({ wallet, flow, report, coverage, copilot }) {
   const signals = report?.behavioral_signals || [];
   const observations = [
     { label: 'Highest path risk', value: highest ? String(highest.max_risk_score ?? 0) : '—', detail: highest ? `${highest.hop_count} hop · ${eth(highest.path_min_value_wei)} ETH path floor` : 'No directed native path loaded' },
-    { label: 'Observed counterparties', value: String(flow?.top_counterparties?.length || report?.unique_counterparties || 0), detail: 'Within currently loaded evidence' },
+    { label: 'Native counterparties', value: flow?.unique_root_counterparties != null ? String(flow.unique_root_counterparties) : '—', detail: 'Distinct peers in verified retained native transfers' },
     { label: 'ERC-20 assets', value: String(assets.length), detail: `${flow?.token_flow?.records_examined || 0} indexed token records examined` },
     { label: 'Labeled path exposure', value: String(exposures.length), detail: 'Exact source-attributed matches reached by bounded paths' },
   ];
@@ -46,6 +46,26 @@ function IntelligenceBrief({ wallet, flow, report, coverage, copilot }) {
       <span className="status-pill border-sky-400/20 bg-sky-400/[0.06] text-sky-200">{coverage?.coverage_grade?.replaceAll('_', ' ') || 'Coverage bounded'}</span>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">{observations.map(item => <div key={item.label} className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs text-slate-400">{item.label}</p><p className="mt-2 text-2xl font-semibold text-white">{item.value}</p><p className="mt-2 text-xs leading-5 text-slate-400">{item.detail}</p></div>)}</div>
+    <div className="mt-4 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow text-cyan-300">Evidence coverage</p>
+          <p className="mt-1 text-sm text-slate-200">Verified native transfers in the loaded graph</p>
+        </div>
+        <span className="status-pill text-cyan-200">{flow?.coverage?.truncated ? 'Limit reached' : 'Bounded sample'}</span>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        {[
+          ['Verified records', flow?.coverage?.verified_native_records],
+          ['First block', flow?.coverage?.first_observed_block],
+          ['Last block', flow?.coverage?.last_observed_block],
+        ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-950/40 p-3">
+          <p className="text-xs text-slate-400">{label}</p>
+          <p className="mt-1 font-mono text-lg text-white">{value == null ? '—' : Number(value).toLocaleString()}</p>
+        </div>)}
+      </div>
+      <p className="mt-3 text-xs text-slate-400">Provider-indexed token records have separate coverage. Historical completeness remains unverified.</p>
+    </div>
     <div className="mt-4 grid gap-3 lg:grid-cols-[1.1fr_.9fr]">
       <div className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Observed behavior</p><div className="mt-3 space-y-2 text-sm text-slate-200"><p>• Native flow: {flow ? `${eth(flow.flow_summary?.observed_incoming_wei)} ETH in · ${eth(flow.flow_summary?.observed_outgoing_wei)} ETH out` : 'unavailable'}.</p><p>• Deterministic signals: {signals.length}.</p><p>• Grounded AI claims: {copilot?.ai_used ? (copilot.claims?.length || 0) : 0}.</p><p>• Wallet: <span className="font-mono text-slate-300">{short(wallet)}</span>.</p></div></div>
       <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.035] p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-200">Confidence guardrail</p><p className="mt-3 text-sm leading-6 text-slate-300">{coverage?.coverage_statement || (typeof report?.coverage === 'string' ? report.coverage : null) || 'Evidence is bounded to retained native transfers and provider-indexed wallet evidence.'}</p><p className="mt-3 text-xs leading-5 text-amber-100">No result is complete wallet history, beneficial ownership proof, taint proof, or a fraud verdict.</p></div>

@@ -61,3 +61,33 @@ body:has(.cs-demo){overflow:hidden}
 .cs-studio .cs-topbar:has(.cs-launch){height:auto}
 .cs-page-intro:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.17;background-image:linear-gradient(30deg,transparent 49.8%,#3279a5 50%,transparent 50.2%),linear-gradient(-30deg,transparent 49.8%,#3279a5 50%,transparent 50.2%),radial-gradient(#79deff 1px,transparent 2px);background-size:152px 88px;background-position:0 0,0 0,0 0;mask-image:linear-gradient(90deg,#0004,#000)}
 @media(prefers-reduced-motion:no-preference){.cs-page-intro:not(:has(.is-paused)):before{animation:cs-drift 55s linear infinite}@keyframes cs-drift{to{background-position:152px 88px}}}
+
+/* Wallet analysis */
+.wi-panel,.wi-chat{color:#c7d9ee;font:14px/1.55 system-ui;overflow-wrap:anywhere;min-width:0}
+.wi-panel{border:1px solid #28445b;border-radius:17px;background:radial-gradient(ellipse at 0 0,#15334d80,transparent 55%),#091322;padding:clamp(14px,2vw,26px);box-shadow:0 18px 44px #01061236}
+.wi-panel h2{font-size:clamp(23px,2vw,31px);color:#f4faff;font-weight:640;line-height:1.2;letter-spacing:-.04em;margin-top:5px}
+.wi-head,.wi-row,.wi-line,.wi-links,.wi-chat form{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.wi-head,.wi-row{justify-content:space-between}
+.wi-head b{font:600 11px/1.45 ui-monospace,monospace;letter-spacing:.08em;color:#79eaff;text-transform:uppercase}
+.wi-grid,.wi-quality{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:12px;margin-top:20px}
+.wi-grid article,.wi-quality div,.wi-chat details{background:linear-gradient(132deg,#13253a,#0b1727);padding:17px;border:1px solid #253c54;border-radius:12px;min-width:0}
+.wi-grid article:nth-child(2) .wi-head b{color:#c1b3ff}
+.wi-grid article:last-child .wi-head b{color:#84f1c9}
+.wi-line{margin:14px 0;align-items:baseline;gap:6px 10px}
+.wi-line strong,.wi-quality strong{font:600 clamp(23px,2.2vw,38px)/1.1 system-ui;letter-spacing:-.04em;color:#f5faff;font-variant-numeric:tabular-nums}
+.wi-panel small,.wi-chat small,.wi-chat label,.wi-line span{display:block;font-size:12px;color:#a7bfd8}
+.wi-track{height:6px;border-radius:8px;background:#df9558;overflow:hidden}
+.wi-track i{display:block;height:100%;background:linear-gradient(90deg,#378bea,#69f2ed)}
+.wi-grid article:nth-child(2) .wi-track{background:#29334e}
+.wi-grid article:nth-child(2) .wi-track i{background:linear-gradient(90deg,#6164e5,#cdacff)}
+.wi-row{font-size:13px;border-bottom:1px solid #25374c;padding:7px 0}
+.wi-panel p,.wi-chat p,.wi-panel article small,.wi-chat label,.wi-chat details{margin-top:10px}
+.wi-links button,.wi-chat button,.wi-grid select,.wi-chat input:not([type=checkbox]){border:1px solid #35526f;border-radius:9px;background:#0a182b;color:#d2e6fa;min-height:38px;padding:7px 12px;font-size:13px;max-width:100%;cursor:pointer}
+.wi-links button[aria-pressed=true],.wi-chat form button,.wi-links button:hover{background:#a4edfa;color:#00192b;border-color:#a4edfa}
+.wi-grid select{width:100%;margin-top:14px;text-overflow:ellipsis}
+.wi-chat form,.wi-chat .wi-links,.wi-panel article .wi-links,.wi-panel .wi-chat{margin-top:14px}
+.wi-chat input:not([type=checkbox]){min-width:140px;flex:1;cursor:text}
+.wi-links a{color:#85e7ff;font:12px/1.55 ui-monospace,monospace;text-decoration:underline}
+.wi-quality p{grid-column:1/-1}
+.wi-chat summary{color:#b7eeff;cursor:pointer;font-weight:600}
+.wi-chat label input{accent-color:#66dbff}

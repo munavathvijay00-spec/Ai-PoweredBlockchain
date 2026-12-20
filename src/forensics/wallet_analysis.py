@@ -6,6 +6,7 @@ compared only within the same canonical asset key.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -16,7 +17,7 @@ ADDRESS_PREFIX = "0x"
 
 def _address(value: Any) -> str | None:
     text = str(value or "").lower()
-    return text if len(text) == 42 and text.startswith(ADDRESS_PREFIX) else None
+    return text if re.fullmatch(r"0x[a-f0-9]{40}", text) else None
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -39,7 +40,7 @@ def _timestamp(value: Any) -> datetime | None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt
+    return dt.astimezone(timezone.utc)
 
 
 def canonical_asset_key(row: dict[str, Any]) -> str:
@@ -144,19 +145,21 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
 
     # Fan-out and fan-in are grouped by canonical asset so unlike token units never mix.
     for asset_key, group in by_asset.items():
-        out_group = [row for row in group if _address(row.get("from_address")) == root]
-        in_group = [row for row in group if _address(row.get("to_address")) == root]
+        if "unverified-symbol:" in asset_key:
+            continue
+        out_group = [row for row in group if _address(row.get("from_address")) == root and _address(row.get("to_address")) != root]
+        in_group = [row for row in group if _address(row.get("to_address")) == root and _address(row.get("from_address")) != root]
         out_targets = {_address(row.get("to_address")) for row in out_group if _address(row.get("to_address")) != root}
         in_sources = {_address(row.get("from_address")) for row in in_group if _address(row.get("from_address")) != root}
         if len(out_targets) >= 3:
             _emit(
-                findings, "fan_out", "Observed fan-out from investigated wallet", out_group,
+                findings, "fan_out", "Observed fan-out from investigated wallet", list({_address(r["to_address"]): r for r in out_group}.values()),
                 "The investigated wallet sent the same canonical asset to at least three distinct observed recipients.",
                 asset_key=asset_key, unique_recipients=len(out_targets), transfer_count=len(out_group),
             )
         if len(in_sources) >= 3:
             _emit(
-                findings, "fan_in", "Observed fan-in to investigated wallet", in_group,
+                findings, "fan_in", "Observed fan-in to investigated wallet", list({_address(r["from_address"]): r for r in in_group}.values()),
                 "The investigated wallet received the same canonical asset from at least three distinct observed senders.",
                 asset_key=asset_key, unique_senders=len(in_sources), transfer_count=len(in_group),
             )
@@ -165,16 +168,24 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
     # reported independently and never interpreted as taint or exact fund identity.
     rapid_seconds = max(1, rapid_minutes) * 60
     for asset_key, group in by_asset.items():
-        receives = [row for row in group if _address(row.get("to_address")) == root and _timestamp(row.get("block_timestamp"))]
-        sends = [row for row in group if _address(row.get("from_address")) == root and _timestamp(row.get("block_timestamp"))]
+        if "unverified-symbol:" in asset_key:
+            continue
+        # One pass over ordered events. Same-time records cannot establish order.
+        previous = None
+        pending = None
         pairs = []
-        for received in receives:
-            rt = _timestamp(received.get("block_timestamp"))
-            for sent in sends:
-                st = _timestamp(sent.get("block_timestamp"))
-                delta = (st - rt).total_seconds()
-                if 0 < delta <= rapid_seconds:
-                    pairs.extend([received, sent])
+        for row in group:
+            ts = _timestamp(row.get("block_timestamp"))
+            source, target = _address(row["from_address"]), _address(row["to_address"])
+            if not ts or source == target:
+                continue
+            if pending and pending[0] < ts:
+                previous, pending = pending, None
+            if target == root:
+                pending = (ts, row)
+            if source == root and previous and 0 < (ts - previous[0]).total_seconds() <= rapid_seconds:
+                pairs.extend([previous[1], row])
+                if len(pairs) >= 20:
                     break
         if pairs:
             _emit(
@@ -185,33 +196,47 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
 
     # Branch reconvergence uses observed two-hop cached evidence only: the root sends to two
     # or more distinct first-hop branches and those branches later send to one same address.
-    first_hop = {_address(row.get("to_address")) for row in outgoing if _address(row.get("to_address")) != root}
-    downstream: dict[tuple[str, str], set[str]] = defaultdict(set)
-    downstream_rows: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    # Store both legs of each supported path. A matching symbol is insufficient.
+    first = {}
+    returns = set()
+    branches = defaultdict(dict)
     for row in ordered:
-        source = _address(row.get("from_address"))
-        target = _address(row.get("to_address"))
-        if source in first_hop and target and target != root:
-            key = (row["canonical_asset_key"], target)
-            downstream[key].add(source)
-            downstream_rows[key].append(row)
-    for (asset_key, target), branches in downstream.items():
-        if len(branches) >= 2:
-            root_rows = [row for row in outgoing if _address(row.get("to_address")) in branches and row["canonical_asset_key"] == asset_key]
-            _emit(
-                findings, "branch_reconvergence", "Observed branch reconvergence", root_rows + downstream_rows[(asset_key, target)],
-                "Two or more observed first-hop recipients later transferred the same canonical asset to one common downstream address.",
-                asset_key=asset_key, branch_count=len(branches), downstream_address=target,
-            )
+        asset = row["canonical_asset_key"]
+        source, target = _address(row["from_address"]), _address(row["to_address"])
+        ts = _timestamp(row.get("block_timestamp"))
+        if not ts or "unverified-symbol:" in asset or source == target:
+            continue
+        if source == root:
+            first.setdefault((asset, target), (ts, row))
+            continue
+        entry = first.get((asset, source))
+        if not entry or ts <= entry[0]:
+            continue
+        if target == root:
+            if (asset, source) not in returns:
+                _emit(findings, "observed_return", "Same-asset return observed", [entry[1], row],
+                      "The wallet sent an asset to a peer and later received the same asset type from that peer. The records do not establish that the same funds returned.",
+                      asset_key=asset, peer=source, elapsed_seconds=int((ts-entry[0]).total_seconds()))
+                returns.add((asset, source))
+        else:
+            branches[(asset, target)].setdefault(source, (entry[1], row))
+    for (asset_key, target), paths in branches.items():
+        if len(paths) >= 2:
+            evidence = [leg for pair in paths.values() for leg in pair]
+            _emit(findings, "branch_reconvergence", "Observed branch reconvergence", evidence,
+                  "Two or more observed first-hop recipients later transferred the same canonical asset to one common downstream address.",
+                  asset_key=asset_key, branch_count=len(paths), downstream_address=target)
 
     # Repeated-pair relationships can matter operationally, but remain descriptive.
     pair_rows: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in ordered:
         pair_rows[(_address(row.get("from_address")), _address(row.get("to_address")), row["canonical_asset_key"])].append(row)
     for (source, target, asset_key), group in pair_rows.items():
+        if "unverified-symbol:" in asset_key:
+            continue
         if len({row.get("tx_hash") for row in group if row.get("tx_hash")}) >= 3:
             _emit(
-                findings, "repeated_pair", "Repeated observed transfer relationship", group,
+                findings, "repeated_pair", "Repeated observed transfer relationship", list({r.get("tx_hash"): r for r in group if r.get("tx_hash")}.values()),
                 "At least three distinct observed transactions connect the same sender, recipient, and canonical asset.",
                 source=source, target=target, asset_key=asset_key, transaction_count=len(group),
             )

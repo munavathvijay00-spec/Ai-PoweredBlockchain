@@ -146,6 +146,13 @@ export const api = {
   getFundFlow: (address, depth = 3, limit = 300) => request(`/wallets/${encodeURIComponent(address)}/fund-flow?depth=${depth}&limit=${limit}&per_hop_limit=160`, 30000),
   getWalletReport: address => request(`/wallets/${encodeURIComponent(address)}/investigation-report?per_direction=50`, 30000),
   getWalletCoverageSummary: address => request(`/wallets/${encodeURIComponent(address)}/coverage-summary`, 15000),
+  askWallet: async (address, question, previous, useProvider) => {
+    await ensureViewerSession();
+    return request(`/wallets/${encodeURIComponent(address)}/question`, 20000, {
+      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
+      body:JSON.stringify({question,previous,use_provider:useProvider})
+    });
+  },
   getCopilot: async address => {
     await ensureViewerSession();
     return request(`/wallets/${encodeURIComponent(address)}/copilot`, 30000, viewerOptions('POST'));

@@ -1,0 +1,115 @@
+"""Bounded, wallet-relative behavioral profiling. No fraud labels or risk-score inputs."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from functools import lru_cache
+from math import log1p
+import re
+from statistics import median
+
+from src.forensics.wallet_analysis import _address, _timestamp, canonical_asset_key
+
+MIN_BLOCKS = 62
+FEATURES = ("Transfers", "Distinct peers", "Outgoing share", "New peer share",
+            "Blocks since activity", "Asset count", "Largest peer share")
+
+
+def prepare(wallet, rows):
+    """Prefer one copy per provider event while preserving separate logs in one tx."""
+    seen, accepted = set(), []
+    invalid = duplicates = missing_time = missing_block = self_count = unresolved = 0
+    for raw in rows:
+        r = dict(raw)
+        src, dst = _address(r.get("from_address")), _address(r.get("to_address"))
+        tx = str(r.get("tx_hash") or "").lower()
+        if not src or not dst or wallet not in (src, dst) or not re.fullmatch("0x[a-f0-9]{64}", tx):
+            invalid += 1
+            continue
+        token = _address(r.get("contract_address"))
+        event = r.get("provider_unique_id") or r.get("evidence_key")
+        key = (tx, event, src, dst, token, r.get("token_id"), r.get("category"))
+        if event and key in seen:
+            duplicates += 1
+            continue
+        seen.add(key)
+        if src == dst:
+            self_count += 1
+            continue
+        stamp = _timestamp(r.get("block_timestamp"))
+        try:
+            block = int(str(r.get("block_number")))
+            if block <= 0:
+                block = None
+        except (ValueError, TypeError):
+            block = None
+        missing_time += int(stamp is None)
+        missing_block += int(block is None)
+        r.update(from_address=src, to_address=dst, tx_hash=tx, block_timestamp=stamp,
+                 block_number=block, contract_address=token, evidence_url="https://etherscan.io/tx/"+tx,
+                 direction="out" if src == wallet else "in")
+        unresolved += int("unverified-symbol:" in canonical_asset_key(r))
+        accepted.append(r)
+    quality = dict(scanned=len(rows), accepted=len(accepted), invalid=invalid, duplicates=duplicates,
+                   missing_time=missing_time, missing_block=missing_block, self_transfers=self_count,
+                   unverified_assets=unresolved)
+    return accepted, quality
+
+
+def observations(wallet, rows):
+    blocks = defaultdict(list)
+    for row in rows:
+        if row.get("block_number"):
+            blocks[row["block_number"]].append(row)
+    history, previous = set(), None
+    for number, group in sorted(blocks.items()):
+        peers = Counter(r["to_address"] if r["from_address"] == wallet else r["from_address"] for r in group)
+        assets = {canonical_asset_key(r) for r in group}
+        values = (len(group), len(peers), sum(r["from_address"] == wallet for r in group)/len(group),
+                  len(peers.keys()-history)/len(peers), number-previous if previous else 0,
+                  sum("unverified-symbol:" not in a for a in assets), max(peers.values())/len(group))
+        if previous is not None:
+            yield number, values, sorted({r["tx_hash"] for r in group})[:5]
+        history.update(peers)
+        previous = number
+
+
+@lru_cache(maxsize=12)
+def _rank(vectors):
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
+    # Train on an earlier window, calibrate on later blocks, score the newest only.
+    matrix = np.array([[log1p(x) if i in (0,1,4,5) else x for i,x in enumerate(v)] for v in vectors])
+    cut = len(matrix)-1-min(100, max(20, (len(matrix)-1)//3))
+    model = IsolationForest(n_estimators=80, max_samples=min(256,cut), random_state=42, n_jobs=1)
+    model.fit(matrix[:cut])
+    scores = -model.score_samples(matrix[cut:])
+    calibration, target = scores[:-1], scores[-1]
+    # Strict comparison means a constant sample never reports a top anomaly.
+    percentile = round(100*float(np.mean(calibration < target)), 1)
+    differences = []
+    for i, name in enumerate(FEATURES):
+        base = [v[i] for v in vectors[:cut]]
+        observed, typical = vectors[-1][i], median(base)
+        if observed == typical:
+            continue
+        rank = sum(x < observed if observed > typical else x > observed for x in base)/cut
+        differences.append(dict(feature=name, observed=round(observed, 3), typical=round(typical, 3),
+                                contrast=round(rank*100, 1)))
+    return dict(percentile=percentile, training=cut, calibration=len(calibration),
+                differences=sorted(differences, key=lambda d: -d["contrast"])[:3])
+
+
+def profile(wallet, rows):
+    observations_list = list(observations(wallet, rows))
+    n = len({r["block_number"] for r in rows if r.get("block_number")})
+    result = dict(model="Isolation Forest", version="wallet-block-v1", active_blocks=n,
+                  minimum_blocks=MIN_BLOCKS, status="insufficient_history",
+                  interpretation="Relative to this wallet's cached active blocks. Not a fraud probability.")
+    if n < MIN_BLOCKS:
+        return result
+    vectors = tuple(o[1] for o in observations_list[-601:])
+    block, _, hashes = observations_list[-1]
+    if len(set(vectors[:-1])) < 2:
+        return dict(result, status="constant_history")
+    return dict(result, **_rank(vectors), status="scored", block=block, hashes=hashes)
+

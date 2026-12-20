@@ -6,6 +6,7 @@ analysis. Invalid model output is discarded in favor of the deterministic report
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -66,7 +67,10 @@ def _support_text(contract: dict[str, Any], refs: set[str]) -> str:
     chunks = []
     for item in contract.get("findings") or []:
         if item.get("finding_id") in refs:
-            chunks.append(json.dumps(item, sort_keys=True, default=str))
+            # IDs, hashes and contract keys must never license a numeric claim.
+            details = {k: v for k,v in (item.get("details") or {}).items()
+                       if isinstance(v, (int, float)) and not isinstance(v, bool)}
+            chunks.extend([str(item.get("title")), str(item.get("explanation")), json.dumps(details)])
     return " ".join(chunks)
 
 
@@ -104,12 +108,21 @@ def validate_wallet_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         if not isinstance(refs, list) or not refs:
             reasons.append(f"{prefix}_uncited")
             continue
-        normalized = {str(ref) for ref in refs}
+        if not all(isinstance(ref, str) for ref in refs):
+            reasons.append(f"{prefix}_invalid_refs")
+            continue
+        normalized = set(refs)
         unknown = normalized - allowed
         if unknown:
             reasons.append(f"{prefix}_unknown_refs:" + ",".join(sorted(unknown)))
             continue
         support = _support_text(contract, normalized)
+        if re.search(r"0x[a-fA-F0-9]{6,}|https?://", text):
+            reasons.append(f"{prefix}_inline_identifier")
+        if len(text) > 650 or re.search(r"\b(owns?|owner|controls?|guaranteed|certainly|safe wallet|same person|same entity)\b", text, re.I):
+            reasons.append(f"{prefix}_attribution_or_overclaim")
+        if not any(f.get("transaction_hashes") for f in contract.get("findings", []) if f.get("finding_id") in normalized):
+            reasons.append(f"{prefix}_missing_evidence")
         unsupported_numbers = _numbers(text) - _numbers(support)
         if unsupported_numbers:
             reasons.append(f"{prefix}_unsupported_numbers:" + ",".join(sorted(unsupported_numbers)))
@@ -169,6 +182,13 @@ def _render(payload: dict[str, Any]) -> str:
 
 async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
     contract = build_wallet_evidence(analysis)
+    # Keep the provider context bounded and cover different patterns before repeats.
+    findings = contract["findings"]
+    first = {}
+    for item in findings:
+        first.setdefault(item.get("code"), item)
+    selected = list(first.values())
+    contract["findings"] = (selected + [f for f in findings if f not in selected])[:12]
     baseline = deterministic_wallet_report(contract)
     explainer = get_explainer()
     provider = str(getattr(explainer, "provider", "disabled") or "disabled").lower()
@@ -190,7 +210,7 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
 
     started = time.monotonic()
     try:
-        async with explainer._semaphore:
+        async with asyncio.timeout(14), explainer._semaphore:
             if provider == "ollama":
                 raw = await explainer._call_ollama(_prompt(contract))
             elif provider == "groq":
@@ -213,6 +233,9 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
             **base, "status": "structured_parse_rejected", "latency_ms": elapsed,
             "grounding_report": {"grounded": False, "reasons": ["invalid_json"]},
         }
+    # Replace free-form caveats with a trusted statement; do not publish uncited prose.
+    if isinstance(parsed, dict) and isinstance(parsed.get("uncertainty"), str) and parsed["uncertainty"].strip():
+        parsed["uncertainty"] = "Only cached records were examined. These observations cannot establish ownership, intent or fraud."
     validation = validate_wallet_payload(parsed, contract)
     if not validation.get("grounded"):
         return {

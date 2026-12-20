@@ -1,3 +1,4 @@
+import {WalletQuestions} from './WalletIntelligence';
 import {useState} from 'react';
 import {compact,block,amount,when,verify,grouped} from './studioData';
 
@@ -57,7 +58,7 @@ function Copilot({edges,root,ai,sample}){
     <div aria-live="polite"><b>{question}</b><p>{answer}</p></div>
     <small>Calculated from displayed records · {sources.length} matching · up to 3 references below</small>
     {sources.slice(0,3).map(e=><TraceLink key={e.id} edge={e} sample={sample}/>)}
-    {showClaims&&<><b>{sample?'Sample explanation':'Grounded AI · full root investigation'}</b>
+    {showClaims&&<><b>{sample?'Sample explanation':ai?.ai_used?'AI · full root investigation':'Rule findings · full root investigation'}</b>
       {sample?<p>Sample transfers illustrate a fan-out followed by a return. Inspect the arrows and transaction IDs to check each step.</p>:claims.length?claims.slice(0,4).map((c,i)=><article key={i}>{c.text} {c.citations.flatMap(r=>r.evidence_urls||[]).filter(url=>/^https:\/\/etherscan\.io\//i.test(url)).map((url,j)=><a key={j} href={url} target="_blank" rel="noreferrer"> Source {j+1} ↗ </a>)}</article>):<p>No cited AI response available. Only record-based results are shown.</p>}
       {ai?.uncertainty&&<p>{ai.uncertainty}</p>}</>}
   </div>;
@@ -103,7 +104,7 @@ export function Tools({edges,root,addresses,selected,ai,sample,path,start,end,se
       <p>{!end?'Choose two wallets.':start===end?'Select different wallets.':path.length?path.length+' directed hops · connectivity only. Time order and common ownership are not implied.':'No directed connection in the displayed transfers. Try swapping direction.'}</p>
       {path.map(e=><TraceLink key={e.id} edge={e} sample={sample}/>)}
     </div>}
-    {open==='Evidence copilot'&&<Copilot edges={edges} root={root} ai={ai} sample={sample}/>}
+    {open==='Evidence copilot'&&<div className="cs-deck">{!sample&&<WalletQuestions wallet={root}/>}<details open={sample}><summary>Filtered graph · local calculations</summary><Copilot edges={edges} root={root} ai={ai} sample={sample}/></details></div>}
     {open==='Report studio'&&<div className="cs-deck"><b>Export this view · {edges.length} transfers</b>
       <p>Includes the graph image, visible records, direction counts, review limits and available cited findings. Open the downloaded HTML and print to save a PDF.</p>
       <button onClick={()=>{notice('Preparing graph…');capture(notice)}}>Download investigation report</button><span role="status">{message}</span></div>}
@@ -123,7 +124,13 @@ export function saveReport(image,edges,root,ai,sample,mode,path){
     const bar=add('meter','');bar.max=edges.length||1;bar.value=count;
   }
   if(image){const img=add('img','');img.src=image;img.alt='Current 3D projection'}
-  add('h2','Investigation notes');
+  if(ai?.quality){
+    add('h2','Wallet evidence quality');
+    add('p',ai.quality.source+' · '+ai.quality.accepted+' of '+ai.quality.scanned+' records accepted · '+ai.quality.missing_time+' missing timestamps.');
+    const m=ai.behavior;
+    if(m)add('p','Wallet model: '+m.status+(m.status==='scored'?' · Block '+m.block+' scored above '+m.percentile+'% of '+m.calibration+' comparison blocks. Not a fraud probability.':''));
+  }
+  add('h2',ai?.ai_used?'AI explanation':'Rule-based notes');
   const claims=ai?.grounded?ai.claims||[]:[];
   if(!claims.length)add('p',sample?'Synthetic fan-out and return scenario.':'No grounded AI findings available.');
   for(const c of claims){
@@ -131,7 +138,7 @@ export function saveReport(image,edges,root,ai,sample,mode,path){
     for(const url of (c.citations||[]).flatMap(r=>r.evidence_urls||[]))if(/^https:\/\/etherscan\.io\//i.test(url))add('a',url).href=url;
   }
   if(ai?.uncertainty)add('p',ai.uncertainty);
-  add('p','AI findings cover the full root investigation. Path highlights show directed connectivity only.');
+  add('p','Wallet findings cover the root sample. Path highlights show directed connectivity only.');
   add('h2','Transfer evidence');
   const marked=new Set(path);
   for(const e of edges){

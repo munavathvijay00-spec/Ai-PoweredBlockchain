@@ -1,7 +1,12 @@
 """Protected wallet-level evidence-grounded investigation copilot."""
 from __future__ import annotations
 
+import asyncio
 import re
+from pydantic import BaseModel, Field
+
+from src.ml.wallet_profile import prepare, profile, MIN_BLOCKS
+from src.agents.wallet_questions import plan, answer
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.agents.wallet_investigator import investigate_wallet
@@ -14,27 +19,62 @@ router = APIRouter(prefix="/api/wallets", tags=["grounded wallet investigator"])
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 
-async def _investigate(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
+_model_slots = asyncio.Semaphore(1)
+
+
+async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
     if not ADDRESS.fullmatch(address):
         raise HTTPException(status_code=422, detail="Invalid Ethereum address")
     wallet = address.lower()
     try:
         rows = await repo.db.fetch(
-            """SELECT evidence_key,tx_hash,category,direction,from_address,to_address,
+            """SELECT evidence_key,provider_unique_id,tx_hash,category,direction,from_address,to_address,
                       asset,value_text,token_id,contract_address,block_number,
                       block_timestamp,evidence_url
                FROM wallet_transfer_evidence
                WHERE chain_id=1 AND (
                    wallet_address=$1 OR from_address=$1 OR to_address=$1
                )
-               ORDER BY block_number ASC NULLS LAST, block_timestamp ASC NULLS LAST
+               ORDER BY block_number DESC NULLS LAST, block_timestamp DESC NULLS LAST, tx_hash, evidence_key
                LIMIT $2""",
-            wallet, limit,
+            wallet, limit + 1,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Wallet evidence cache unavailable") from exc
-    analysis = analyze_wallet(wallet, [dict(row) for row in rows], rapid_minutes=rapid_minutes)
-    result = await investigate_wallet(analysis)
+    source = "provider_cache"
+    if not rows:
+        # Keep windows separate: do not count one event twice across providers.
+        rows = await repo.db.fetch(
+            """SELECT t.hash AS tx_hash, t.hash AS evidence_key, 'external' AS category,
+                      a.address AS from_address, b.address AS to_address,
+                      'ETH' AS asset, t.block_number, t.timestamp AS block_timestamp
+               FROM transactions t
+               JOIN addresses a ON t.from_address_id=a.id
+               JOIN addresses b ON t.to_address_id=b.id
+               WHERE (a.address=$1 OR b.address=$1) AND t.status='succeeded' AND t.value>0
+               ORDER BY t.block_number DESC, t.id DESC LIMIT $2""", wallet, limit+1
+        )
+        source = "retained_native"
+    clean, quality = prepare(wallet, rows[:limit])
+    quality["source"] = source
+    quality["truncated"] = len(rows) > limit
+    analysis = analyze_wallet(wallet, clean, rapid_minutes=rapid_minutes)
+    return wallet, clean, quality, analysis
+
+
+async def _model(wallet, clean):
+    async with _model_slots:
+        try:
+            return await asyncio.to_thread(profile, wallet, clean)
+        except Exception:
+            return {"status": "model_unavailable", "minimum_blocks": MIN_BLOCKS,
+                    "active_blocks": len({r["block_number"] for r in clean if r.get("block_number")})}
+
+
+async def _investigate(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
+    wallet, clean, quality, analysis = await _load(address, limit, rapid_minutes, repo)
+    analysis["quality"] = quality
+    result, analysis["behavior"] = await asyncio.gather(investigate_wallet(analysis), _model(wallet, clean))
     contract = result.get("evidence_contract") or {}
     finding_index = {item.get("finding_id"): item for item in contract.get("findings") or [] if item.get("finding_id")}
     citations = {
@@ -97,10 +137,35 @@ async def investigation_copilot(
     return {
         "address": wallet,
         "mode": result.get("status"),
+        "quality": analysis.get("quality"),
+        "behavior": analysis.get("behavior"),
+        "provider": result.get("provider") if result.get("ai_used") else None,
+        "model": result.get("model") if result.get("ai_used") else None,
+        "latency_ms": result.get("latency_ms"),
         "ai_used": bool(result.get("ai_used")),
         "grounded": bool(result.get("grounded")),
         "claims": claims,
-        "uncertainty": payload.get("uncertainty") if isinstance(payload, dict) else "Output is limited to cached evidence and deterministic findings.",
+        "uncertainty": payload.get("uncertainty") or "Output is limited to cached evidence and deterministic findings.",
         "evidence_contract": result.get("evidence_contract"),
         "coverage": {"records_examined": analysis.get("record_count", 0), "full_chain_completeness_claimed": False},
     }
+
+
+class WalletQuestion(BaseModel):
+    question: str = Field(min_length=2, max_length=300)
+    previous: str = Field(default="", max_length=24)
+    use_provider: bool = False
+
+
+@router.post("/{address}/question")
+async def wallet_question(
+    address: str,
+    body: WalletQuestion,
+    _principal: Principal = Depends(require_viewer),
+    repo: TransactionRepository = Depends(get_transaction_repo),
+):
+    wallet, clean, quality, analysis = await _load(address, 1500, 30, repo)
+    task, mode = await plan(body.question, body.previous, body.use_provider)
+    model = await _model(wallet, clean) if task == "activity" else {}
+    return {**answer(task, wallet, clean, analysis, quality, model), "mode": mode,
+            "quality": quality, "scope": "Latest cached wallet sample, independent of graph filters"}

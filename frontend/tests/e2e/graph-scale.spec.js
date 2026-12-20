@@ -23,6 +23,6 @@ for(const count of [100,500,1000]) {
     await page.getByRole('textbox',{name:'Ethereum wallet address'}).fill(ROOT);
     await page.getByRole('button',{name:'Investigate wallet'}).click();
     await expect(page.getByText(count+' wallets', {exact:false})).toBeVisible({timeout:30000});
-    await expect(page.getByLabel('Interactive GPU-rendered 3D wallet bubbles')).toBeVisible({timeout:30000});
+    await expect(page.getByLabel('Interactive 3D wallet bubbles')).toBeVisible({timeout:30000});
   });
 }

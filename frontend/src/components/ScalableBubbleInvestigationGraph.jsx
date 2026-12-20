@@ -168,7 +168,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const drawOrder=pts.map((point,i)=>({point,i})).sort((a,b)=>a.point.depth-b.point.depth);
      for(const {point:p,i} of drawOrder){
        const id=p.id;
-       if(asset!=='ALL'&&!visibleSet.has(id))continue;
+       if(!visibleSet.has(id))continue;
        if(isolate&&selected&&!visibleSet.has(id))continue;
        const color=id===selected?[1,.8,.25]:pathNodes.has(id)?[1,.76,.25]:id===root?[.2,.85,1]:nodeContext[id]?.entityLabels?.length?[.2,.86,.6]:palette[i%palette.length];
        const activity=layout.degree[i]||0;

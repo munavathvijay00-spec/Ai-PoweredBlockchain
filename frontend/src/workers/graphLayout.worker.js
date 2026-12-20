@@ -12,18 +12,52 @@ function layout({addresses,links,root}) {
   }
   const positions=new Float32Array(count*3);
   const rootIndex=byId.get(root)??0;
-  const sorted=addresses.map((a,i)=>({a,i,d:degree[i]})).filter(x=>x.i!==rootIndex).sort((a,b)=>b.d-a.d||a.a.localeCompare(b.a));
-  const ringCapacity=34;
-  sorted.forEach(({a,i},rank)=>{
-    const ring=Math.floor(rank/ringCapacity);
-    const within=rank%ringCapacity;
-    const total=Math.min(ringCapacity, sorted.length-ring*ringCapacity);
-    const angle=(within/Math.max(1,total))*Math.PI*2+ring*.44+(hash(a)%100)/550;
-    const radius=108+ring*112;
-    positions[i*3]=Math.cos(angle)*radius;
-    positions[i*3+1]=Math.sin(angle)*radius*.82;
-    positions[i*3+2]=((hash(a+'z')%1000)/1000-.5)*Math.min(170,75+ring*18);
-  });
+  // Undirected distance from the root determines the ring. Direction remains
+  // encoded in the rendered transfers.
+  const neighbors = Array.from({ length: count }, () => new Set());
+  for (const [a, b] of pairs) {
+    neighbors[a].add(b);
+    neighbors[b].add(a);
+  }
+  const hops = Array(count).fill(-1);
+  if (count) hops[rootIndex] = 0;
+  const queue = count ? [rootIndex] : [];
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const node = queue[cursor];
+    for (const peer of neighbors[node]) {
+      if (hops[peer] !== -1) continue;
+      hops[peer] = hops[node] + 1;
+      queue.push(peer);
+    }
+  }
+  const groups = new Map();
+  const disconnectedRing = count + 1;
+  for (let i = 0; i < count; i++) {
+    if (i === rootIndex) continue;
+    const hop = hops[i] < 0 ? disconnectedRing : hops[i];
+    if (!groups.has(hop)) groups.set(hop, []);
+    groups.get(hop).push(i);
+  }
+  // Disconnected components share the outer band.
+  const maxHop = queue.reduce((maximum, index) => Math.max(maximum, hops[index]), 0);
+  for (const [hop, members] of groups) {
+    const distance = hop === disconnectedRing ? maxHop + 1 : hop;
+    members.sort((a, b) => neighbors[b].size - neighbors[a].size ||
+      addresses[a].localeCompare(addresses[b]));
+    const capacity = 34;
+    for (let rank = 0; rank < members.length; rank++) {
+      const i = members[rank];
+      const band = Math.floor(rank / capacity);
+      const inBand = rank % capacity;
+      const total = Math.min(capacity, members.length - band * capacity);
+      const angle = inBand / total * Math.PI * 2 + distance * 0.44 + band * 0.31;
+      const radius = 108 + (distance - 1) * 112 + band * 112;
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = Math.sin(angle) * radius * 0.82;
+      positions[i * 3 + 2] = Math.min(160, distance * 32) +
+        ((hash(addresses[i]) % 100) / 100 - 0.5) * 12;
+    }
+  }
   // Approximate local collision relaxation: 16 passes, spatial hash, O(n) average.
   const cellSize=65;
   for(let pass=0;pass<16;pass++){

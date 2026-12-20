@@ -21,6 +21,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const [direction,setDirection]=useState('all');
  const [page,setPage]=useState(0);
  const [blockCursor,setBlockCursor]=useState(null);
+ const [highlightPath,setHighlightPath]=useState(true);
  const root=norm(rootAddress);
  const edges=useMemo(()=>transactions.filter(tx=>tx.from_address&&tx.to_address&&tx.hash).map((tx,i)=>({id:tx.hash+'-'+i,from:norm(tx.from_address),to:norm(tx.to_address),asset:String(tx.asset||'ETH').toUpperCase(),tx})),[transactions]);
  const addresses=useMemo(()=>[...new Set([...edges.flatMap(e=>[e.from,e.to]),...(root?[root]:[])])],[edges,root]);
@@ -39,6 +40,46 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    }
    return true;
  }),[edges,asset,isolate,selected,cursor,blocks]);
+ // Find a directed connection in the loaded, filtered evidence.
+ const selectedPath=useMemo(()=>{
+   if(!selected || selected===root || !highlightPath) return [];
+   const outgoing=new Map();
+   for(const edge of scoped){
+     if(!outgoing.has(edge.from)) outgoing.set(edge.from,[]);
+     outgoing.get(edge.from).push(edge);
+   }
+   const previous=new Map([[root,null]]);
+   const queue=[root];
+   for(let i=0;i<queue.length && !previous.has(selected);i++){
+     for(const edge of outgoing.get(queue[i])||[]){
+       if(previous.has(edge.to)) continue;
+       previous.set(edge.to,edge);
+       queue.push(edge.to);
+     }
+   }
+   if(!previous.has(selected)) return [];
+   const path=[];
+   for(let node=selected;node!==root;){
+     const edge=previous.get(node);
+     path.unshift(edge);
+     node=edge.from;
+   }
+   return path;
+ },[selected,root,highlightPath,scoped]);
+ const pathEdges=useMemo(()=>new Set(selectedPath.map(edge=>edge.id)),[selectedPath]);
+ const pathNodes=useMemo(()=>new Set(selectedPath.flatMap(edge=>[edge.from,edge.to])),[selectedPath]);
+ function fitVisible(){
+   const canvas=canvasRef.current;
+   if(!canvas || !layout || !projected.current.length) return;
+   const points=projected.current.filter(point=>visibleSet.has(point.id));
+   if(!points.length) return;
+   const width=canvas.clientWidth || 800;
+   const height=canvas.clientHeight || 650;
+   const extentX=Math.max(1,...points.map(point=>Math.abs(point.x-width/2)));
+   const extentY=Math.max(1,...points.map(point=>Math.abs(point.y-height/2)));
+   const ratio=Math.min(width*.40/extentX,height*.40/extentY);
+   zoomTarget.current=clamp(camera.current.zoom*ratio,.04,3);
+ }
  const visibleSet=useMemo(()=>new Set([...scoped.flatMap(e=>[e.from,e.to]),root]),[scoped,root]);
  const importantLabels=useMemo(()=>{const counts=new Map();for(const edge of edges){counts.set(edge.from,(counts.get(edge.from)||0)+1);counts.set(edge.to,(counts.get(edge.to)||0)+1);}return [...new Set([root,selected,...[...counts].sort((a,b)=>b[1]-a[1]).slice(0,6).map(x=>x[0])])].filter(Boolean).slice(0,8);},[edges,root,selected]);
  const addressesKey=addresses.join(',');
@@ -99,7 +140,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      for(const edge of scoped.slice(0,12000)){
        const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];
        if(!a||!b)continue;
-       const active=selected&&(edge.from===selected||edge.to===selected),opacity=selected?(active?.82:.075):.29;
+       const onPath=pathEdges.has(edge.id);
+       const active=selected&&(edge.from===selected||edge.to===selected);
+       const opacity=onPath?1:selected?(active?.82:.075):.29;
        const col=edge.asset==='ETH'?[.32,.76,.96]:[.69,.48,.99];
        lines.push(a.x/w*2-1,1-a.y/h*2,...col,opacity,b.x/w*2-1,1-b.y/h*2,...col,opacity);
        if(motion&&particles.length<350*6&&(!selected||active)){
@@ -119,7 +162,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        const id=p.id;
        if(asset!=='ALL'&&!visibleSet.has(id))continue;
        if(isolate&&selected&&!visibleSet.has(id))continue;
-       const color=id===selected?[1,.8,.25]:id===root?[.2,.85,1]:nodeContext[id]?.entityLabels?.length?[.2,.86,.6]:palette[i%palette.length];
+       const color=id===selected?[1,.8,.25]:pathNodes.has(id)?[1,.76,.25]:id===root?[.2,.85,1]:nodeContext[id]?.entityLabels?.length?[.2,.86,.6]:palette[i%palette.length];
        const activity=layout.degree[i]||0;
        const liveEth=id===selected&&balance&&!balance.unavailable?Number(balance.balance_eth??balance.eth??0):0;
        const size=clamp((17+Math.log2(activity+1)*5+(id===root?16:0)+(id===selected?10:0)+(liveEth>0?Math.min(10,Math.log10(1+liveEth)*4):0))*p.scale*cam.zoom,8,72)*dpr;
@@ -130,7 +173,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    };
    raf=requestAnimationFrame(draw);
    return()=>{stopped=true;cancelAnimationFrame(raf);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
- },[layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion]);
+ },[layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,pathEdges,pathNodes]);
  const selectAt=event=>{
    if(!pointer.current)return;
    const dx=event.clientX-pointer.current.x,dy=event.clientY-pointer.current.y;
@@ -152,7 +195,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const currentEdge=selectedDetails.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:edges.filter(e=>e.to===selected).length,outgoing:edges.filter(e=>e.from===selected).length,peers:new Set(edges.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[edges,selected]);
  return <section className="overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]">
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{addresses.length} wallets · {scoped.length} observed transfers · layout computed off-thread</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause flow':'Animate flow'}</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{addresses.length} wallets · {scoped.length} observed transfers · layout computed off-thread</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause flow':'Animate flow'}</button><button type="button" className="secondary-button" onClick={fitVisible}>Fit visible graph</button><button type="button" className="secondary-button" aria-pressed={highlightPath} onClick={()=>setHighlightPath(value=>!value)}>Highlight path</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
   {blocks.length>0 && <div className="border-b border-slate-700 bg-cyan-400/[0.04] p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="eyebrow text-cyan-300">Block playback</p>
@@ -167,7 +210,13 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
     </div>}
     {cursor!==null && <p className="mt-2 text-xs text-slate-400">Transfers without a block number are hidden during playback.</p>}
   </div>}
-  {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
+  {selectedPath.length>0 && <div className="border-b border-amber-400/20 bg-amber-400/[0.05] p-4">
+   <p className="eyebrow text-amber-200">Selected connection</p>
+   <p className="mt-1 text-sm text-slate-200">{selectedPath.length} directed transfer{selectedPath.length===1?'':'s'} from the root wallet</p>
+   <p className="mt-1 text-xs text-slate-400">Highlighted connections show graph connectivity. Verify block order and source records before tracing funds.</p>
+   <div className="mt-2 flex flex-wrap gap-3">{selectedPath.map(edge=><button key={edge.id} type="button" className="text-xs text-amber-200 underline" onClick={()=>{setSelected(edge.from);setSelectedEdge(edge.id);}}>Inspect {short(edge.tx.hash)}</button>)}</div>
+ </div>}
+ {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
   {error && <div className="p-4">
     <h3 className="text-lg font-semibold text-white">Transfer evidence</h3>
     <p className="text-sm text-slate-400">Select a transfer to inspect its source record.</p>

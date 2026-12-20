@@ -56,3 +56,15 @@ async def test_cursor_overlap_repeated_cursor_and_timeout():
         fetch.side_effect = TimeoutError()
         partial = await routes._history(WALLET, first)
         assert partial["history_interrupted"] and partial["transfers"] == [a]
+
+
+def test_review_uses_only_local_measurements():
+    from src.agents.wallet_investigator import _review_payload, _review_request
+    rows = [dict(row(i), from_address=f"0x{i:040x}", to_address=WALLET) for i in range(1, 106)]
+    contract = build_wallet_evidence(analyze_wallet(WALLET, rows))
+    prompt, schema = _review_request(contract)
+    assert WALLET not in prompt and schema["required"] == ["review_step"]
+    assert _review_payload({"review_step": "Check for 99 senders in the sample."}, contract) is None
+    result = _review_payload({"review_step": "Compare adjacent blocks for closely timed deposits."}, contract)
+    assert "105 senders" in result["summary"]["text"]
+    assert validate_wallet_payload(result, contract)["grounded"]

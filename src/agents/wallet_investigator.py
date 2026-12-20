@@ -201,6 +201,32 @@ def _prompt(contract: dict[str, Any]) -> str:
             + json.dumps(template) + " Observation: " + _fact(primary))
 
 
+def _review_request(contract):
+    fact = _fact(contract["findings"][0])
+    prompt = ("Given this Ethereum observation, suggest one concrete check of the transaction "
+              "records that could help interpret it. Explain what to compare and why. "
+              "Use one imperative sentence beginning with Check or Compare. No numbers, "
+              "identifiers, conclusions or claims about motives. Return JSON with a single "
+              "review_step string. Observation: " + fact)
+    schema = {"type": "object", "additionalProperties": False, "required": ["review_step"],
+              "properties": {"review_step": {"type": "string"}}}
+    return prompt, schema
+
+
+def _review_payload(reply, contract):
+    if not isinstance(reply, dict) or set(reply) != {"review_step"}:
+        return None
+    step = reply["review_step"]
+    if not isinstance(step, str) or not re.match(r"^(Check|Compare) ", step.strip(), re.I):
+        return None
+    step = step.strip()
+    if re.search(r"\d", step) or len(step.split()) < 6:
+        return None
+    first = contract["findings"][0]
+    return {"summary": {"text": _fact(first) + " " + step, "finding_ids": [first["finding_id"]]},
+            "claims": [], "uncertainty": "Limited sample"}
+
+
 def _attach_fact(parsed, contract):
     """Keep the measurement local and bind the review suggestion to the first citation."""
     if not isinstance(parsed, dict) or parsed.get("claims") != []:
@@ -262,13 +288,15 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
     if not configured:
         return {**base, "status": "provider_not_configured"}
 
+    review_only = provider == "groq" and model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
     started = time.monotonic()
     try:
         async with asyncio.timeout(14), explainer._semaphore:
             if provider == "ollama":
                 raw = await explainer._call_ollama(_prompt(contract))
             elif provider == "groq":
-                raw = await explainer._call_groq(_prompt(contract), json_mode=True, schema=_schema(contract))
+                prompt, schema = _review_request(contract) if review_only else (_prompt(contract), _schema(contract))
+                raw = await explainer._call_groq(prompt, json_mode=True, schema=schema)
             else:
                 return {**base, "status": "provider_not_configured"}
     except Exception as exc:
@@ -287,6 +315,8 @@ async def investigate_wallet(analysis: dict[str, Any]) -> dict[str, Any]:
             **base, "status": "structured_parse_rejected", "latency_ms": elapsed,
             "grounding_report": {"grounded": False, "reasons": ["invalid_json"]},
         }
+    if review_only:
+        parsed = _review_payload(parsed, contract)
     # Replace free-form caveats with a trusted statement; do not publish uncited prose.
     if isinstance(parsed, dict) and isinstance(parsed.get("uncertainty"), str) and parsed["uncertainty"].strip():
         parsed["uncertainty"] = "Only sampled records were examined. These observations cannot establish ownership, intent or fraud."

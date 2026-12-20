@@ -94,7 +94,7 @@ function layout({addresses,links,root}) {
     maxX=Math.max(maxX,Math.abs(positions[i*3])+30);
     maxY=Math.max(maxY,Math.abs(positions[i*3+1])+30);
   }
-  return {positions,bounds:{x:maxX,y:maxY},degree};
+  return {positions,bounds:{x:maxX,y:maxY},degree,hops};
 }
 self.onmessage=event=>{
   const {seq,payload}=event.data;

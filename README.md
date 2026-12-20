@@ -1,12 +1,42 @@
-# ChainScope — Ethereum Blockchain Intelligence (Research Prototype)
+# ChainScope
 
-**Status:** Deployed research/portfolio prototype · **Network:** Ethereum mainnet (chain ID 1) · **Detection accuracy:** not established · **Not a fraud verdict or compliance decision system**
+**Ethereum mainnet · Wallet investigation and transaction analysis**
 
-[Current application (Railway)](https://ai-poweredblockchain-production.up.railway.app/app/) · [OpenAPI documentation](https://ai-poweredblockchain-production.up.railway.app/docs)
+[Open ChainScope](https://chainscope-api.onrender.com/app/) · [Product tour](#product-tour) · [Architecture](#architecture) · [Local setup](#local-development) · [Tests](#tests-and-observability)
 
-ChainScope is a full-stack Ethereum transaction analysis and wallet investigation workspace. It ingests a bounded set of on-chain transactions, displays provenance-linked evidence, draws observed transfer networks, computes **rule-based review-priority signals**, supports analyst case tracking and can optionally draft tightly constrained AI explanations. It is **not** a substitute for complete chain forensics, independent sanctions screening, or professionally validated detection.
+ChainScope helps you follow Ethereum transfers from a network-wide view down to a single transaction. Select a wallet in the 3D graph, inspect its counterparties and check the records behind each finding on Etherscan.
 
-> **Evidence and freshness warning:** A successful deployment or a dashboard badge does not guarantee complete or canonical blockchain coverage. Before relying on a result, check `/api/coverage`, the latest checkpoint against the canonical RPC block hash, evidence links, and any per-wallet pagination or sync limitations.
+![ChainScope’s 3D wallet graph with the root selected and the evidence inspector showing 50 incoming transfers from 49 peers](docs/screenshots/wallet-graph.jpg)
+
+*The selected address received 50 transfers from 49 peers in this sample. Each colour identifies a wallet. Bubble size reflects observed activity.*
+
+## Product tour
+
+### Monitor recent transfers
+
+Open **Network monitor** to check when the dashboard last refreshed. The activity chart groups the current page of transfers by time. The cards below it summarize the larger set of records held by ChainScope.
+
+![Network monitor with the transfer activity chart, checkpoint age and counts of retained transfers, addresses and flagged records](docs/screenshots/monitor.jpg)
+
+### Investigate a wallet
+
+1. Open **Wallet investigation** and paste a public Ethereum address. An address has `0x` followed by 40 hexadecimal characters.
+2. Select **Investigate wallet**. In the graph, select a bubble to see incoming and outgoing transfers. Double-click a counterparty to explore another hop.
+3. Open **Wallet intelligence → Ask → Summarize this wallet**. Follow a transaction link to check the source record, then open **Data quality** to see what the sample covers.
+
+![Wallet intelligence answering Summarize this wallet with 50 accepted transfers, 49 peers, two rule-based findings and transaction links](docs/screenshots/wallet-summary.jpg)
+
+*The summary uses the same address as the graph. The sample reached its limit, so zero outgoing transfers here says nothing about earlier activity. Graph filters only affect the graph.*
+
+### How to read the findings
+
+| Output | What it tells you |
+| --- | --- |
+| Review score | Rules prioritize transactions for inspection. Detection accuracy has yet to be independently established. |
+| Behavioural baseline | Isolation Forest compares the latest active block with the wallet’s earlier activity. Scoring requires at least 62 active blocks and variation in the training data. |
+| Explanation | Local rules produce a summary with evidence links. An optional AI provider can draft explanations that must pass citation and claim checks. The screenshot shows the local answer. |
+
+> **Research prototype.** A transfer alone cannot establish ownership, intent or fraud. Before drawing conclusions, check the source transactions, the latest checkpoint and the provider’s coverage limits.
 
 ## Live functionality and verification status
 
@@ -21,7 +51,7 @@ ChainScope is a full-stack Ethereum transaction analysis and wallet investigatio
 | API protections | Authentication/RBAC for privileged actions, signed sessions, request size limits, rate-limit middleware, configurable CORS | Presence of controls is not a security audit. Public reads can reveal queried targets in provider and operational logs. |
 | Test and operations tooling | Python tests, component tests, read-only ingest diagnostic and endpoint probe | No trustworthy repository-wide coverage % or production load-test results are claimed here. |
 
-## P0: ingestion integrity and safe recovery
+## Ingestion integrity and recovery
 
 The README previously claimed **the production ingestion worker was blocked by a canonical checkpoint mismatch**. That was a historical observation, **not a verified current outage**: on 2026-10-18, live PostgreSQL checks showed advancing block heights and checkpoint updates, and the deployed dashboard displayed newer indexed blocks. **A full canonical hash comparison and sustained-ingestion verification have not yet been completed**, so uninterrupted correctness must not be inferred.
 
@@ -35,7 +65,7 @@ The diagnostic checks the saved checkpoint height/hash against the provider's bl
 
 Also inspect `GET /api/coverage` for retained block range, transaction timestamps, counts, checkpoint age, history categories and coverage limitations. A recent cursor timestamp proves activity, not completeness.
 
-## Detection quality: unmeasured until independently evaluated
+## Detection quality and evaluation
 
 `GET /api/flagged?min_score=20` returns **review-priority matches**, not transactions established to be fraudulent. The threshold 20 is a configurable operational cutoff and is **not a calibrated risk probability**. A score of 80 does **not** mean an 80% chance of fraud.
 
@@ -43,7 +73,7 @@ The repository includes an evaluation harness and endpoints under `/api/evaluati
 
 Do not relabel ChainScope predictions as ground truth or invent successful evaluations.
 
-## AI explanations: constrained assistance, not forensic conclusions
+## AI explanations and evidence checks
 
 AI is **optional**. Configuration defaults include `LLM_PROVIDER=ollama` and `LLM_MODEL=llama3.2:1b`, but the actual deployed model must be checked from runtime configuration/status; these defaults do **not** prove a model is active in production. Supported code paths include Groq. When the provider is unavailable, fails or returns invalid/unsupported structured claims, the service is designed to fall back to deterministic explanations.
 
@@ -74,19 +104,16 @@ The 3D evidence view uses WebGL canvas, so its bubbles are not inherently screen
 
 ## Architecture
 
-```text
-Ethereum RPC / provider transfer API
-         │
- ingestion / history-fetch workers ──→ PostgreSQL
-         │                                │
-         └─ checkpoint + provenance        ├─ stored transactions / alerts
-                                          └─ case evidence / review audit
-                                          │
-                                  FastAPI REST endpoints
-                                  │        │
-                              risk rules   optional grounded AI
-                                  │        │
-                                  └── React dashboard / WebGL flow
+```mermaid
+flowchart TD
+    RPC[Ethereum RPC] --> Worker[Ingestion worker]
+    Worker --> DB[(PostgreSQL)]
+    DB --> API[FastAPI]
+    Provider[Indexed transfers] --> API
+    API --> Analysis[Rules and wallet profiling]
+    Analysis --> Summary[Evidence checks and optional AI]
+    Summary --> UI[React dashboard and 3D graph]
+    API --> UI
 ```
 
 | Layer | Technology |
@@ -94,14 +121,10 @@ Ethereum RPC / provider transfer API
 | Network | Ethereum mainnet; Web3.py; provider RPC / transfer APIs |
 | API | Python 3.12, FastAPI, asyncpg |
 | Persistence | PostgreSQL |
-| Analytics | Deterministic review signals and evaluation tooling |
+| Analytics | Review rules, scikit-learn Isolation Forest and evaluation tools |
 | AI | Optional Ollama or Groq; structured grounding and fallback |
 | Frontend | React, Vite, Tailwind CSS, Recharts, custom WebGL graph |
-| Deployment | Railway production; Docker multi-stage frontend + API build |
-
-### Canonical deployment
-
-**Only the Railway `/app/` address above is the recommended frontend.** An earlier Vercel frontend URL exists as a **legacy surface**, is not guaranteed to reflect the current repository and should not be used for validation. The Railway backend root and `/docs` belong to the same service, not separate product deployments. Review and retire stale public deployment surfaces where you have control.
+| Deployment | Render, with a multi-stage Docker build for the frontend and API |
 
 ## Local development
 
@@ -128,7 +151,7 @@ npm ci
 npm run dev
 ```
 
-**Note:** `DATABASE_URL` must point to a host reachable from the runtime. Railway internal PostgreSQL hostnames do not resolve on a local Mac. Use local Docker PostgreSQL for development or a supported secure tunnel; never publish DB credentials.
+**Note:** `DATABASE_URL` must point to a host reachable from the runtime. Private database hostnames may only resolve inside the hosting network. Use local Docker PostgreSQL for development or a supported secure tunnel; never publish DB credentials.
 
 Check the corresponding setup scripts before running backfill, scoring or schema changes on a production DB. Running the API alone does not guarantee an ingestion worker is running.
 
@@ -145,7 +168,7 @@ cd frontend && npm run build && npm run lint && npm run test:component
 Read-only endpoint probe (**sequential, bounded sample; not a load test**):
 
 ```bash
-python -m scripts.probe_readiness --base https://ai-poweredblockchain-production.up.railway.app --samples 5
+python -m scripts.probe_readiness --base https://chainscope-api.onrender.com --samples 5
 ```
 
 A successful build or a small smoke test does **not** demonstrate production-scale reliability. Pending verification includes sustained reorg recovery, RPC outage/backoff, resource caps, load testing, security testing, keyboard access and an end-to-end case lifecycle.

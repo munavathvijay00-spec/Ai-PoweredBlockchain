@@ -12,6 +12,7 @@ from src.api.models import (
 )
 from src.api.dependencies import get_transaction_repo, get_address_repo
 from src.agents.explainer import evidence_explanation
+from src.agents.evidence_contract import build_evidence_contract, stored_explanation_matches
 from src.risk.evidence_v2 import assess_evidence
 from src.database.repositories import TransactionRepository, AddressRepository
 
@@ -111,7 +112,9 @@ def _format_tx(row: dict, entity_matches: dict | None = None) -> TransactionResp
 
     explanation = row.get('ai_explanation')
     explanation_status = _explanation_status(explanation)
-    if explanation_status != "grounded_ai":
+    if explanation_status != "grounded_ai" or not stored_explanation_matches(
+        explanation, build_evidence_contract(row, factors)
+    ):
         explanation = evidence_explanation(
             {
                 "hash": row['hash'],

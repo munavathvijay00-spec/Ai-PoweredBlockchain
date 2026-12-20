@@ -30,15 +30,18 @@ EVIDENCE_CONTRACT_JSON:
 
 Return ONLY valid JSON with exactly this shape:
 {{
-  "summary": {{"text": "one short evidence-backed sentence", "evidence_ids": ["E1"]}},
+  "summary": {{"text": "exact risk_score claim", "evidence_ids": ["E1"]}},
   "claims": [
-    {{"text": "one factual claim", "evidence_ids": ["E2"]}}
+    {{"text": "exact supporting claim", "evidence_ids": ["E2"]}}
   ],
-  "uncertainty": "one short sentence explaining that indicators are not proof of wrongdoing"
+  "uncertainty": "This is not proof of wrongdoing."
 }}
 
 Hard rules:
-- The summary and EVERY factual claim MUST cite one or more evidence_ids present in the contract.
+- Copy the risk_score claim verbatim as the summary. Use its actual evidence_id.
+- Select the most relevant supporting risk factors and copy each claim verbatim.
+- Cite exactly one matching evidence_id per statement. Do not paraphrase.
+- Copy the uncertainty sentence exactly as shown.
 - Cite the specific transaction-fact evidence item when mentioning a block, address, value,
   transaction hash, or risk score. An unrelated risk-factor citation is not sufficient.
 - Do not create or infer wallet identity, ownership, intent, fraud, sanctions, scams, hacks,
@@ -52,10 +55,10 @@ Hard rules:
 """
 
 
-async def structured_explain_with_audit(tx: dict[str, Any], factors: list[dict[str, Any]]) -> dict[str, Any]:
+async def structured_explain_with_audit(tx: dict[str, Any], factors: list[dict[str, Any]], *, explainer=None) -> dict[str, Any]:
     baseline = evidence_explanation(tx, factors)
     contract = build_evidence_contract(tx, factors)
-    explainer = get_explainer()
+    explainer = explainer or get_explainer()
     provider = str(getattr(explainer, "provider", "disabled") or "disabled").lower()
     model = getattr(explainer, "model", None)
 

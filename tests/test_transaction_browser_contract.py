@@ -109,3 +109,14 @@ async def test_export_reports_truncation_from_same_snapshot():
     assert result.headers["x-export-truncated"] == "true"
     assert result.headers["x-export-matching-transactions"] == "5001"
     assert result.headers["x-export-returned-transactions"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_populated_cluster_page_needs_no_second_grouping_query():
+    db = AsyncMock()
+    db.fetch.return_value = [{"hash": "a", "queue_total": 25}]
+    repo = type("Repo", (), {"db": db})()
+    page, total = await browse._query_clusters(repo, offset=24, limit=10)
+    assert page == [{"hash": "a"}]
+    assert total == 25
+    db.fetchval.assert_not_awaited()

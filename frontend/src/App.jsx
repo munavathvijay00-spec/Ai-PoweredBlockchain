@@ -79,6 +79,8 @@ export default function App({ embedded = false }) {
   const [lastUpdate, setLastUpdate] = useState(null);
   const [globalError, setGlobalError] = useState(null);
   const [coverageError, setCoverageError] = useState(false);
+  const detailVersion = useRef(0);
+  const [detailStatus, setDetailStatus] = useState("");
   const [selectedTx, setSelectedTx] = useState(null);
   const [view, setView] = useState('transactions');
 
@@ -146,7 +148,12 @@ export default function App({ embedded = false }) {
       setBrowserError(null);
       try {
         const data = await api.getTransactionBrowser({ limit: pageSize, offset: (page - 1) * pageSize, search, min_risk: minRisk, max_risk: maxRisk, min_value_eth: minValue, max_value_eth: maxValue, sort });
-        if (active && epoch === queueRequestEpoch.current) { setBrowser(data); setBrowserVerifiedAt(new Date()); }
+        if (active && epoch === queueRequestEpoch.current) {
+          setBrowser(data);
+          setBrowserVerifiedAt(new Date());
+          const lastPage = Math.max(1, Math.ceil(Number(data.total || 0) / pageSize));
+          if (page > lastPage) setPage(lastPage);
+        }
       } catch (error) {
         if (active && epoch === queueRequestEpoch.current) setBrowserError(error?.message || 'Unable to load transactions.');
       } finally {
@@ -157,7 +164,7 @@ export default function App({ embedded = false }) {
   }, [page, pageSize, search, minRisk, maxRisk, minValue, maxValue, sort, browserRefresh]);
 
   const totalPages = Math.max(1, Math.ceil(Number(browser.total || 0) / pageSize));
-  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
+
 
   function resetFilters() {
     setSearch(''); setMinRisk(''); setMaxRisk(''); setMinValue(''); setMaxValue(''); setSort('risk_desc'); setPage(1);
@@ -195,13 +202,17 @@ export default function App({ embedded = false }) {
   }
 
   async function inspectTransaction(tx) {
+    const version = ++detailVersion.current;
+    setDetailStatus("loading");
     setSelectedTx(tx);
     try {
       const details = await api.getTransaction(tx.hash);
+      if (version !== detailVersion.current) return;
+      setDetailStatus("ready");
       const relationship = tx.relationship_context || {};
       setSelectedTx(current => current?.hash === tx.hash ? { ...details, relationship_context: relationship } : current);
     } catch {
-      // Keep the page row visible if its detail record becomes unavailable.
+      if (version === detailVersion.current) setDetailStatus("partial");
     }
   }
 
@@ -259,7 +270,7 @@ export default function App({ embedded = false }) {
       </main>
 
       <footer className="pb-8 pt-3 text-center text-[11px] text-slate-700">CHAINSCOPE · Evidence-grounded Ethereum investigation workspace</footer>
-      {selectedTx && <TransactionModal tx={selectedTx} onClose={() => setSelectedTx(null)} />}
+      {selectedTx && <TransactionModal tx={selectedTx} detailStatus={detailStatus} onRetry={() => inspectTransaction(selectedTx)} onClose={() => setSelectedTx(null)} />}
     </div>
   );
 }

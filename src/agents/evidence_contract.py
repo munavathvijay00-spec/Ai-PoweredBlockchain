@@ -8,6 +8,7 @@ unrelated detector citation.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 import re
 from typing import Any
 
@@ -49,6 +50,10 @@ def build_evidence_contract(tx: dict[str, Any], factors: list[dict[str, Any]]) -
         "value_wei": tx.get("value_wei", tx.get("value")),
         "risk_score": max(0, min(100, int(tx.get("risk_score") or 0))),
     }
+
+    # asyncpg returns NUMERIC values as Decimal. Preserve all wei digits.
+    if isinstance(tx_facts["value_wei"], Decimal):
+        tx_facts["value_wei"] = str(tx_facts["value_wei"])
 
     fact_templates = (
         ("tx_hash", "Transaction hash is {value}"),
@@ -183,11 +188,22 @@ def _validate_statement(
     if not isinstance(refs, list) or not refs:
         reasons.append(f"{prefix}_uncited")
         return
-    normalized = {str(ref).strip() for ref in refs}
+    if any(not isinstance(ref, str) or not EVIDENCE_ID_RE.fullmatch(ref) for ref in refs):
+        reasons.append(f"{prefix}_invalid_reference")
+        return
+    normalized = set(refs)
     unknown = normalized.difference(allowed_ids)
     if unknown:
         reasons.append(f"{prefix}_unknown_evidence:" + ",".join(sorted(unknown)))
         return
+
+    # Checking the set of numbers alone misses reversed roles and changed units.
+    cited = next(item for item in contract["evidence"] if item["evidence_id"] in normalized)
+    source = cited["claim"]
+    if len(refs) != 1 or text.rstrip(".") not in (source, "The " + source[:1].lower() + source[1:]):
+        reasons.append(f"{prefix}_not_exact_evidence")
+    if prefix == "summary" and cited.get("field") != "risk_score":
+        reasons.append("summary_missing_current_score")
 
     support = _support_text(contract, normalized)
     support_lower = support.lower()
@@ -244,10 +260,18 @@ def validate_claims_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         reasons.append("uncertainty_too_long")
     elif any(term in uncertainty.lower() for term in ("confirmed fraud", "proves wrongdoing", "definitely fraudulent", "certainly illicit")):
         reasons.append("uncertainty_overclaim")
+    elif uncertainty not in (
+        "This signal does not prove wrongdoing.",
+        "This signal is not proof of wrongdoing.",
+        "This is not proof of wrongdoing.",
+    ):
+        reasons.append("unsupported_uncertainty")
+    if set(payload) - {"summary", "claims", "uncertainty"}:
+        reasons.append("unexpected_payload_fields")
     if not isinstance(claims, list):
         reasons.append("claims_not_array")
         claims = []
-    if len(claims) > 5:
+    if len(claims) > 3:
         reasons.append("too_many_claims")
 
     for index, claim in enumerate(claims):
@@ -257,6 +281,10 @@ def validate_claims_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         _validate_statement(
             claim.get("text"), claim.get("evidence_ids"), contract, allowed_ids, f"claim_{index}", reasons
         )
+
+    for statement in [summary, *claims]:
+        if isinstance(statement, dict) and set(statement) != {"text", "evidence_ids"}:
+            reasons.append("unexpected_statement_fields")
 
     if (claims or isinstance(summary, dict)) and not allowed_ids:
         reasons.append("claims_present_without_source_evidence")
@@ -284,3 +312,21 @@ def render_validated_payload(payload: dict[str, Any]) -> str:
             rendered_claims.append(f"{text} [{', '.join(refs)}].")
     uncertainty = str(payload.get("uncertainty") or "").strip()
     return " ".join(part for part in [rendered_summary, " ".join(rendered_claims), uncertainty] if part)
+
+
+def stored_explanation_matches(text: str, contract: dict[str, Any]) -> bool:
+    """Revalidate saved statements against current evidence after rescoring."""
+    prefix = "Grounded AI explanation: "
+    if not text.startswith(prefix) or len(text) > 1800:
+        return False
+    parts = text[len(prefix):].split("]. ")
+    if not 2 <= len(parts) <= 5:
+        return False
+    statements = []
+    for part in parts[:-1]:
+        claim, sep, ref = part.rpartition(" [")
+        if not sep or not EVIDENCE_ID_RE.fullmatch(ref):
+            return False
+        statements.append({"text": claim, "evidence_ids": [ref]})
+    payload = {"summary": statements[0], "claims": statements[1:], "uncertainty": parts[-1]}
+    return validate_claims_payload(payload, contract)["grounded"]

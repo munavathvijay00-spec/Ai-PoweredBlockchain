@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 const App = lazy(() => import('./App.jsx'));
 const UnifiedInvestigationGraph = lazy(() => import('./components/UnifiedInvestigationGraph.jsx'));
 
@@ -9,19 +9,23 @@ import InvestigationTimeline from './components/InvestigationTimeline.jsx';
 const VALID = /^0x[a-fA-F0-9]{40}$/;
 const short = value => value ? `${value.slice(0, 9)}…${value.slice(-6)}` : '—';
 const eth = wei => {
+  if (wei == null || wei === '') return '—';
   try { return (Number(BigInt(String(wei || '0'))) / 1e18).toLocaleString(undefined, { maximumFractionDigits: 6 }); }
   catch { return '—'; }
 };
-const amount = value => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: 6 }) : String(value ?? '—');
-};
+const sources = [
+  ['flow', 'Fund flow', api.getFundFlow],
+  ['report', 'Wallet report', api.getWalletReport],
+  ['coverage', 'Coverage', api.getWalletCoverageSummary],
+  ['copilot', 'AI findings', api.getCopilot],
+];
 
-function WorkflowRail({ hasEvidence = false }) {
+function WorkflowRail({ flow, report, copilot }) {
   const sections = [
-    ['Flow graph', '#unified-graph-title'], ['Overview', '#brief-title'],
-    ['Findings', '#explainable-findings-title'],
-    ...(hasEvidence ? [['Timeline', '#timeline-title'], ['Evidence', '#semantic-title']] : []),
+    ['Overview', '#brief-title'], ['Flow graph', '#wallet-network'],
+    ...(report?.behavioral_signals?.length || copilot ? [['Findings', '#report-title']] : []),
+    ...(flow ? [['Timeline', '#timeline-title']] : []),
+    ...(flow?.transaction_semantics?.length ? [['Evidence', '#semantic-title']] : []),
   ];
   return <nav className="panel flex flex-wrap items-center gap-2 p-3" aria-label="Investigation sections">
     {sections.map(([label, target]) => <a key={label} href={target} className="rounded-lg border border-slate-700 bg-slate-950/40 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/40 hover:text-cyan-200">{label}</a>)}
@@ -31,33 +35,23 @@ function WorkflowRail({ hasEvidence = false }) {
 function IntelligenceBrief({ wallet, flow, report, coverage, copilot }) {
   const paths = flow?.directed_paths || [];
   const highest = [...paths].sort((a, b) => Number(b.max_risk_score || 0) - Number(a.max_risk_score || 0))[0];
-  const assets = flow?.token_flow?.assets || [];
-  const exposures = flow?.entity_exposures || [];
-  const signals = report?.behavioral_signals || [];
+
   const observations = [
-    { label: 'Highest path risk', value: highest ? String(highest.max_risk_score ?? 0) : '—', detail: highest ? `${highest.hop_count} hop · ${eth(highest.path_min_value_wei)} ETH path floor` : 'No directed native path loaded' },
-    { label: 'Observed counterparties', value: String(flow?.top_counterparties?.length || report?.unique_counterparties || 0), detail: 'Within currently loaded evidence' },
-    { label: 'ERC-20 assets', value: String(assets.length), detail: `${flow?.token_flow?.records_examined || 0} indexed token records examined` },
-    { label: 'Labeled path exposure', value: String(exposures.length), detail: 'Exact source-attributed matches reached by bounded paths' },
+    { label: 'Highest path score', value: highest ? String(highest.max_risk_score ?? '—') : '—', detail: highest ? `${highest.hop_count} hop · ${eth(highest.path_min_value_wei)} ETH path floor` : 'No directed native path loaded' },
+    { label: 'Observed counterparties', value: String(report?.unique_counterparties ?? flow?.top_counterparties?.length ?? "—"), detail: 'Within currently loaded evidence' },
+    { label: 'ERC-20 assets', value: String(flow?.token_flow?.assets?.length ?? '—'), detail: `${flow?.token_flow?.records_examined ?? '—'} indexed token records examined` },
+    { label: 'Labeled path exposure', value: String(flow?.entity_exposures?.length ?? '—'), detail: 'Exact source-attributed matches reached by bounded paths' },
   ];
   return <section className="panel-strong p-5 sm:p-6" aria-labelledby="brief-title">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><p className="eyebrow text-cyan-300">Intelligence brief</p><h2 id="brief-title" className="mt-2 text-xl font-semibold text-white">What matters first</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Prioritized deterministic observations from loaded evidence. These are investigation leads, not accusations.</p></div>
-      <span className="status-pill border-sky-400/20 bg-sky-400/[0.06] text-sky-200">{coverage?.coverage_grade?.replaceAll('_', ' ') || 'Coverage bounded'}</span>
+      <div><p className="eyebrow text-cyan-300">Intelligence brief</p><h2 id="brief-title" className="mt-2 text-xl font-semibold text-white">Evidence overview</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Prioritized deterministic observations from loaded evidence. These are investigation leads, not accusations.</p></div>
+      <span className="status-pill border-sky-400/20 bg-sky-400/[0.06] text-sky-200">{coverage?.coverage_grade?.replaceAll('_', ' ') || 'Coverage unknown'}</span>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">{observations.map(item => <div key={item.label} className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs text-slate-400">{item.label}</p><p className="mt-2 text-2xl font-semibold text-white">{item.value}</p><p className="mt-2 text-xs leading-5 text-slate-400">{item.detail}</p></div>)}</div>
     <div className="mt-4 grid gap-3 lg:grid-cols-[1.1fr_.9fr]">
-      <div className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Observed behavior</p><div className="mt-3 space-y-2 text-sm text-slate-200"><p>• Native flow: {flow ? `${eth(flow.flow_summary?.observed_incoming_wei)} ETH in · ${eth(flow.flow_summary?.observed_outgoing_wei)} ETH out` : 'unavailable'}.</p><p>• Deterministic signals: {signals.length}.</p><p>• Grounded AI claims: {copilot?.claims?.length || 0}.</p><p>• Wallet: <span className="font-mono text-slate-300">{short(wallet)}</span>.</p></div></div>
-      <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.035] p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-200">Confidence guardrail</p><p className="mt-3 text-sm leading-6 text-slate-300">{coverage?.coverage_statement || report?.coverage || 'Evidence is bounded to retained native transfers and provider-indexed wallet evidence.'}</p><p className="mt-3 text-xs leading-5 text-amber-100">No result is complete wallet history, beneficial ownership proof, taint proof, or a fraud verdict.</p></div>
+      <div className="rounded-xl border border-slate-700 bg-slate-950/35 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Observed behavior</p><div className="mt-3 space-y-2 text-sm text-slate-200"><p>• Native flow: {flow ? `${eth(flow.flow_summary?.observed_incoming_wei)} ETH in · ${eth(flow.flow_summary?.observed_outgoing_wei)} ETH out` : 'unavailable'}.</p><p>• Review signals: {report?.behavioral_signals?.length ?? '—'}.</p><p>• Grounded AI claims: {copilot?.claims?.length ?? '—'}.</p><p>• Wallet: <span className="font-mono text-slate-300">{short(wallet)}</span>.</p></div></div>
+      <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.035] p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-200">Coverage limits</p><p className="mt-3 text-sm leading-6 text-slate-300">{coverage?.coverage_statement || report?.coverage || 'Evidence is bounded to retained native transfers and provider-indexed wallet evidence.'}</p><p className="mt-3 text-xs leading-5 text-amber-100">No result is complete wallet history, beneficial ownership proof, taint proof, or a fraud verdict.</p></div>
     </div>
-  </section>;
-}
-
-function AssetIntelligence({ tokenFlow }) {
-  if (!tokenFlow?.available) return null;
-  const assets = tokenFlow.assets || [];
-  return <section className="panel p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="eyebrow">Asset intelligence</p><h2 className="mt-2 text-lg font-semibold text-white">ERC-20 / stablecoin movement</h2><p className="mt-2 text-sm leading-6 text-slate-400">Token evidence stays separate from native ETH so cross-asset values are never falsely treated as conserved flow.</p></div><span className="text-sm text-slate-300">{tokenFlow.records_examined || 0} records</span></div>
-    {assets.length ? <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800" role="region" tabIndex={0} aria-label="Token movement"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-950/70 text-xs text-slate-500"><tr><th className="px-4 py-3">Asset</th><th className="px-4 py-3">Incoming</th><th className="px-4 py-3">Outgoing</th><th className="px-4 py-3">Net observed</th><th className="px-4 py-3">Transfers</th><th className="px-4 py-3">Peers</th></tr></thead><tbody>{assets.slice(0, 15).map((asset, index) => <tr key={`${asset.contract_address || asset.asset}-${index}`} className="border-t border-slate-800/80"><td className="px-4 py-3"><p className="font-semibold text-white">{asset.asset}</p>{asset.contract_address && <a href={`https://etherscan.io/token/${asset.contract_address}`} target="_blank" rel="noreferrer" className="mt-1 block font-mono text-xs text-cyan-300">{short(asset.contract_address)} ↗</a>}</td><td className="px-4 py-3 text-emerald-300">{amount(asset.incoming_amount)}</td><td className="px-4 py-3 text-amber-200">{amount(asset.outgoing_amount)}</td><td className="px-4 py-3 text-slate-200">{amount(asset.net_amount)}</td><td className="px-4 py-3 text-slate-300">{Number(asset.incoming_transfer_count || 0) + Number(asset.outgoing_transfer_count || 0)}</td><td className="px-4 py-3 text-slate-300">{asset.unique_counterparties || 0}</td></tr>)}</tbody></table></div> : <p className="mt-4 text-sm text-slate-400">No cached ERC-20 transfers were observed.</p>}
   </section>;
 }
 
@@ -74,38 +68,62 @@ function Findings({ report, copilot }) {
 function Investigation() {
   const [address, setAddress] = useState('');
   const [wallet, setWallet] = useState('');
-  const [flow, setFlow] = useState(null);
-  const [report, setReport] = useState(null);
-  const [coverage, setCoverage] = useState(null);
-  const [copilot, setCopilot] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState({});
   const [error, setError] = useState('');
+  const revision = useRef(0);
+  const { flow, report, coverage, copilot } = results;
+  const loading = wallet && sources.some(([key]) => results[key] === undefined);
 
-  async function investigate(event) {
+  async function loadSource([key, , request], target, version) {
+    let value;
+    try {
+      value = await request(target);
+    } catch {
+      value = null;
+    }
+    if (version !== revision.current) return;
+    setResults(previous => ({ ...previous, [key]: value ?? null }));
+  }
+
+  function investigate(event) {
     event.preventDefault();
-    const target = address.trim();
-    if (!VALID.test(target)) { setError('Enter a valid Ethereum address.'); return; }
-    setLoading(true); setError(''); setWallet(target.toLowerCase()); setFlow(null); setReport(null); setCoverage(null); setCopilot(null);
-    const [flowResult, reportResult, coverageResult, aiResult] = await Promise.allSettled([
-      api.getFundFlow(target), api.getWalletReport(target), api.getWalletCoverageSummary(target), api.getCopilot(target),
-    ]);
-    if (flowResult.status === 'fulfilled') setFlow(flowResult.value);
-    if (reportResult.status === 'fulfilled') setReport(reportResult.value);
-    if (coverageResult.status === 'fulfilled') setCoverage(coverageResult.value);
-    if (aiResult.status === 'fulfilled') setCopilot(aiResult.value);
-    if (![flowResult, reportResult, coverageResult].some(result => result.status === 'fulfilled')) setError('Investigation services are temporarily unavailable.');
-    else if (flowResult.status === 'rejected') setError('Indexed evidence loaded, but native fund-flow is temporarily unavailable.');
-    else if (aiResult.status === 'rejected' && aiResult.reason?.status !== 401) setError('Core evidence loaded. Grounded AI is temporarily unavailable.');
-    setLoading(false);
+    const target = address.trim().toLowerCase();
+    if (!VALID.test(target)) {
+      setError('Enter a valid Ethereum address (0x followed by 40 hexadecimal characters).');
+      return;
+    }
+    const version = ++revision.current;
+    setError('');
+    setWallet(target);
+    setResults({});
+    sources.forEach(source => loadSource(source, target, version));
+  }
+
+  function retry(source) {
+    setResults(previous => ({ ...previous, [source[0]]: undefined }));
+    loadSource(source, wallet, revision.current);
   }
 
   return <div className="min-h-screen bg-[#0d1628] text-slate-100"><main className="platform-shell cs-investigate-main space-y-5 py-6">
-    <section className="panel-strong cs-search-panel p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">Address lookup</p><h2 className="mt-2 text-xl font-semibold text-white">Start an investigation</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Enter any Ethereum address to inspect observed activity, fund-flow connections and supporting evidence.</p></div><span className="cs-search-tag">MAINNET / ETH</span></div><form onSubmit={investigate} className="mt-5 flex flex-col gap-3 sm:flex-row"><input value={address} onChange={event => setAddress(event.target.value)} className="soft-input min-w-0 flex-1 font-mono" placeholder="0x… Ethereum wallet address" aria-label="Ethereum wallet address" autoComplete="off" spellCheck="false" /><button className="primary-button sm:min-w-44" disabled={loading}>{loading ? 'Building intelligence…' : 'Investigate wallet'}</button></form>{error && <p role="alert" className="mt-3 text-sm text-amber-200">{error}</p>}</section>
+    <section className="panel-strong cs-search-panel p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">Address lookup</p><h2 className="mt-2 text-xl font-semibold text-white">Start an investigation</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Enter any Ethereum address to inspect observed activity, fund-flow connections and supporting evidence.</p></div><span className="cs-search-tag">MAINNET / ETH</span></div><form onSubmit={investigate} className="mt-5 flex flex-col gap-3 sm:flex-row"><input value={address} onChange={event => setAddress(event.target.value)} className="soft-input min-w-0 flex-1 font-mono" placeholder="0x… Ethereum wallet address" aria-label="Ethereum wallet address" autoComplete="off" spellCheck="false" /><button className="primary-button sm:min-w-44" disabled={loading && address.trim().toLowerCase() === wallet}>{loading && address.trim().toLowerCase() === wallet ? 'Loading sources…' : 'Investigate wallet'}</button></form>{error && <p role="alert" className="mt-3 text-sm text-amber-200">{error}</p>}</section>
     {!wallet && <section className="cs-intro-steps" aria-label="Investigation process"><div className="cs-step"><span>01</span><strong>Find a wallet</strong><p>Search a valid Ethereum address to establish the investigation scope.</p></div><div className="cs-step"><span>02</span><strong>Inspect the network</strong><p>Review observed transfer paths, amounts, assets and connected addresses.</p></div><div className="cs-step"><span>03</span><strong>Verify evidence</strong><p>Open individual transaction references and check coverage limitations.</p></div></section>}
-    {wallet && <WorkflowRail hasEvidence={Boolean(flow)} />}
-    {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">AI findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length || 0}</p></div></section>}
-    {wallet && <section className="cs-featured-graph" aria-label="Investigation graph workspace"><div className="cs-featured-graph-heading"><div><span className="cs-graph-eyebrow">NETWORK ANALYSIS</span><h2>Observed fund-flow network</h2></div><p>Connections represent recorded transfers, not common ownership.</p></div><Suspense fallback={<div className="panel p-6" role="status">Loading investigation graph…</div>}><UnifiedInvestigationGraph wallet={wallet} fundFlow={flow} /></Suspense></section>}
+    {wallet && <section className="cs-source-strip" aria-label="Evidence sources" aria-live="polite">
+      {sources.map(source => {
+        const [key, label] = source;
+        const status = results[key] === undefined ? 'Loading' : results[key] === null ? 'Unavailable' : 'Loaded';
+        return <div key={key} data-state={status}>
+          <strong>{label}</strong>
+          <span>{status}</span>
+          {status === 'Unavailable' && <button type="button" aria-label={`Retry ${label}`} onClick={() => retry(source)}>Retry</button>}
+        </div>;
+      })}
+    </section>}
+    {wallet && sources.every(([key]) => results[key] === null) &&
+      <p role="alert" className="panel p-4 text-amber-200">All four summary sources are unavailable. Retry individual sources above.</p>}
+    {wallet && <WorkflowRail flow={flow} report={report} copilot={copilot} />}
+    {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">AI findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length ?? '—'}</p></div></section>}
     {wallet && <IntelligenceBrief wallet={wallet} flow={flow} report={report} coverage={coverage} copilot={copilot} />}
+    {wallet && <section id="wallet-network" className="cs-featured-graph" aria-label="Investigation graph workspace"><div className="cs-featured-graph-heading"><div><span className="cs-graph-eyebrow">NETWORK ANALYSIS</span><h2>Observed fund-flow network</h2></div><p>Connections represent recorded transfers, not common ownership.</p></div><Suspense fallback={<div className="panel p-6" role="status">Loading investigation graph…</div>}><UnifiedInvestigationGraph key={wallet} wallet={wallet} fundFlow={flow} /></Suspense></section>}
     {flow && <InvestigationTimeline tokenFlow={flow.token_flow} />}
     {flow && <TransactionSemanticEvidence findings={flow.transaction_semantics || []} />}
 

@@ -70,8 +70,8 @@ def test_api_replaces_legacy_generic_text_with_live_deterministic_context():
 
 def test_api_preserves_current_grounded_ai_explanation():
     grounded = (
-        "Grounded AI explanation: This transaction scored 40/100 because [E1] "
-        "a whale-sized transfer was recorded. This is a review indicator, not proof of wrongdoing."
+        "Grounded AI explanation: Deterministic risk score is 40 out of 100 [E6]. "
+        "Whale-sized transfer [E7]. This is not proof of wrongdoing."
     )
     result = _format_tx(
         _row(

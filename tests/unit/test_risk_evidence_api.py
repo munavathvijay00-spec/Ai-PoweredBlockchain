@@ -23,9 +23,9 @@ def test_decodes_jsonb_risk_evidence():
     assert response.ai_explanation.startswith("Evidence-based transaction review:")
 
 
-def test_marks_grounded_ai_explanation_as_trusted_status():
+def test_prefix_alone_cannot_establish_grounding():
     response = _format_tx(base_row(ai_explanation="Grounded AI explanation: review signal [E1]."))
-    assert response.explanation_status == "grounded_ai"
+    assert response.explanation_status == "deterministic"
 
 
 def test_replaces_unknown_legacy_explanation_with_deterministic_evidence():

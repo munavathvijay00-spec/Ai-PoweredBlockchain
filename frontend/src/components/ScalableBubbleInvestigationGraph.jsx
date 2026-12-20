@@ -22,6 +22,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const [page,setPage]=useState(0);
  const [blockCursor,setBlockCursor]=useState(null);
  const [highlightPath,setHighlightPath]=useState(true);
+ const [hopLimit,setHopLimit]=useState('all');
  const root=norm(rootAddress);
  const edges=useMemo(()=>transactions.filter(tx=>tx.from_address&&tx.to_address&&tx.hash).map((tx,i)=>({id:tx.hash+'-'+i,from:norm(tx.from_address),to:norm(tx.to_address),asset:String(tx.asset||'ETH').toUpperCase(),tx})),[transactions]);
  const addresses=useMemo(()=>[...new Set([...edges.flatMap(e=>[e.from,e.to]),...(root?[root]:[])])],[edges,root]);
@@ -31,7 +32,14 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    return value == null ? null : Number(value);
  }).filter(value=>value!==null && Number.isSafeInteger(value) && value>=0))].sort((a,b)=>a-b),[edges]);
  const cursor=blockCursor===null ? null : Math.min(blockCursor,blocks.length-1);
+ const hopByAddress=useMemo(()=>new Map(addresses.map((address,index)=>[address,layout?.hops?.[index] ?? -1])),[addresses,layout]);
  const scoped=useMemo(()=>edges.filter(edge=>{
+   if(hopLimit!=='all'){
+     const limit=Number(hopLimit);
+     const fromHop=hopByAddress.get(edge.from);
+     const toHop=hopByAddress.get(edge.to);
+     if(fromHop==null || toHop==null || fromHop<0 || toHop<0 || fromHop>limit || toHop>limit) return false;
+   }
    if(asset!=='ALL' && edge.asset!==asset) return false;
    if(isolate && selected && edge.from!==selected && edge.to!==selected) return false;
    if(cursor!==null){
@@ -39,7 +47,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      if(value==null || cursor<0 || Number(value)>blocks[cursor]) return false;
    }
    return true;
- }),[edges,asset,isolate,selected,cursor,blocks]);
+ }),[edges,asset,isolate,selected,cursor,blocks,hopLimit,hopByAddress]);
  // Find a directed connection in the loaded, filtered evidence.
  const selectedPath=useMemo(()=>{
    if(!selected || selected===root || !highlightPath) return [];
@@ -195,7 +203,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const currentEdge=selectedDetails.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:edges.filter(e=>e.to===selected).length,outgoing:edges.filter(e=>e.from===selected).length,peers:new Set(edges.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[edges,selected]);
  return <section className="overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]">
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{addresses.length} wallets · {scoped.length} observed transfers · layout computed off-thread</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause flow':'Animate flow'}</button><button type="button" className="secondary-button" onClick={fitVisible}>Fit visible graph</button><button type="button" className="secondary-button" aria-pressed={highlightPath} onClick={()=>setHighlightPath(value=>!value)}>Highlight path</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{addresses.length} wallets · {scoped.length} observed transfers · layout computed off-thread</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause flow':'Animate flow'}</button><button type="button" className="secondary-button" onClick={fitVisible}>Fit visible graph</button><button type="button" className="secondary-button" aria-pressed={highlightPath} onClick={()=>setHighlightPath(value=>!value)}>Highlight path</button><button type="button" className="secondary-button" onClick={()=>{camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=1;setSelected('');setSelectedEdge(null);setIsolate(false);setHopLimit('all');}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Neighborhood depth" className={headerClass} value={hopLimit} onChange={event=>{setHopLimit(event.target.value);setSelectedEdge(null);}}>
+ <option value="all">All hops</option><option value="1">1 hop</option><option value="2">2 hops</option><option value="3">3 hops</option>
+ </select><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
   {blocks.length>0 && <div className="border-b border-slate-700 bg-cyan-400/[0.04] p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="eyebrow text-cyan-300">Block playback</p>

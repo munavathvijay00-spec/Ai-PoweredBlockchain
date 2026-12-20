@@ -71,7 +71,8 @@ class TestNormalizer:
         assert result['value'] == 10 * 10**18
         assert result['block_number'] == 26000000
         assert isinstance(result['timestamp'], datetime)
-        assert result['status'] == 'confirmed'
+        assert result['status'] == 'pending'
+        assert result['gas_used'] is None
 
     def test_normalize_batch_handles_errors(self, sample_block):
         """Batch normalization should skip malformed transactions."""

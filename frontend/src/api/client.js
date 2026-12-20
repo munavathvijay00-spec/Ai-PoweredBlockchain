@@ -55,7 +55,7 @@ async function request(path, timeoutMs = 12000, options = {}) {
     if (response.status === 204) return null;
     return await response.json();
   } catch (error) {
-    if (controller.signal.aborted) throw new Error('Request timed out. Please retry.');
+    if (controller.signal.aborted) throw new Error('Request timed out. Please retry.', { cause: error });
     throw error;
   } finally {
     clearTimeout(timeout);

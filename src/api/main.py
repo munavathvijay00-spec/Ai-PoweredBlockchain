@@ -261,6 +261,8 @@ async def observe_http(request: Request, call_next):
     try:
         response = await call_next(request)
         status = response.status_code
+        if request.url.path in ("/app/", "/app/index.html"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
     finally:
         elapsed = time.monotonic() - start

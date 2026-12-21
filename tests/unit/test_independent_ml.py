@@ -61,3 +61,32 @@ def test_calibration_and_false_positive_reporting():
     assert result["false_positives"] == 1
     assert result["false_positive_rate"] == .5
     assert abs(result["expected_calibration_error_10_bins"] - .225) < 1e-9
+
+
+def test_prediction_cache_invalidates_on_replacement(tmp_path, monkeypatch):
+    from src.ml import independent_model as module
+    path = tmp_path / "model.pkl"
+    path.write_bytes(b"first")
+    monkeypatch.setattr(module, "MODEL_PATH", path)
+    loads = []
+
+    class Predictor:
+        def predict_proba(self, values):
+            import numpy as np
+            return np.array([[.2, .8]])
+
+    def load():
+        loads.append(path.read_bytes())
+        return dict(model=Predictor(), calibrator=Predictor(), metadata={"threshold": .5})
+
+    monkeypatch.setattr(module, "load_independent_bundle", load)
+    try:
+        assert module.predict_independent({})["label"] == 1
+        module.predict_independent({})
+        replacement = tmp_path / "new"
+        replacement.write_bytes(b"other")
+        replacement.replace(path)
+        module.predict_independent({})
+        assert loads == [b"first", b"other"]
+    finally:
+        module._prediction_bundle.cache_clear()

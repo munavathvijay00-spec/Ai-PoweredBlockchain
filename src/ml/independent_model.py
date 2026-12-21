@@ -11,6 +11,8 @@ when its measured holdout metrics are excellent.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from tempfile import NamedTemporaryFile
 import hashlib
 import json
 import math
@@ -356,7 +358,14 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
     }
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "calibrator": calibrator, "metadata": metadata}, MODEL_PATH)
+    # Readers must never deserialize a partially written replacement.
+    with NamedTemporaryFile(dir=MODEL_PATH.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        joblib.dump({"model": model, "calibrator": calibrator, "metadata": metadata}, temporary)
+        temporary.replace(MODEL_PATH)
+    finally:
+        temporary.unlink(missing_ok=True)
     METADATA_PATH.write_text(json.dumps(metadata, indent=2, sort_keys=True))
     return metadata
 
@@ -377,12 +386,21 @@ def load_independent_bundle() -> Dict[str, Any]:
     return bundle
 
 
+@lru_cache(maxsize=1)
+def _prediction_bundle(path: Path, inode: int, modified: int, size: int):
+    """Cache only validated bundles. A replaced artifact changes the cache key."""
+    return load_independent_bundle()
+
+
 def predict_independent(row: Dict[str, Any]) -> Dict[str, Any]:
-    bundle = load_independent_bundle()
+    stat = MODEL_PATH.stat()
+    bundle = _prediction_bundle(MODEL_PATH, stat.st_ino, stat.st_mtime_ns, stat.st_size)
     raw = float(bundle["model"].predict_proba(np.asarray([_vector(row)], dtype=float))[0, 1])
     probability = float(bundle["calibrator"].predict_proba(np.asarray([[raw]], dtype=float))[0, 1])
     metadata = bundle["metadata"]
     threshold = float(metadata["threshold"])
+    if not all(0 <= value <= 1 for value in (raw, probability, threshold)):
+        raise ValueError("Invalid independent model output or threshold")
     return {
         "label": int(probability >= threshold),
         "probability": probability,

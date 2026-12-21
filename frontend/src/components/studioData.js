@@ -57,3 +57,16 @@ export const block=e=>e.tx.block_number_hex||e.tx.block_number||'—';
 export const amount=e=>String(e.tx.value??'—')+' '+(e.tx.unit||e.asset);
 export const when=e=>e.time?new Date(e.time).toISOString().replace('T',' ').slice(0,19)+' UTC':'Time unavailable';
 export const verify=hash=>/^0x[a-f0-9]{64}$/i.test(hash)?'https://etherscan.io/tx/'+hash:null;
+
+export function matchesTransfer({tx,asset},minimum,score){
+  if(score!==''){
+    const raw=tx.risk_score;
+    const known=raw!=null&&String(raw).trim()!==''&&Number.isFinite(Number(raw));
+    if(score==='unknown'?known:!known||Number(raw)<Number(score))return false;
+  }
+  if(minimum==='')return true;
+  if(tx.value==null||String(tx.value).trim()==='')return false;
+  if(tx.unit==='wei'&&asset!=='ETH')return false;
+  const value=Number(tx.value)/(tx.unit==='wei'?1e18:1);
+  return Number.isFinite(value)&&value>=Number(minimum);
+}

@@ -1,6 +1,6 @@
 // Deterministic bounded layout; entirely off the browser's UI thread.
 const hash = text => { let h=2166136261; for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0; };
-function layout({addresses,links,root,cluster}) {
+function layout({addresses,links,root,cluster,roles}) {
   const count=addresses.length;
   const byId=new Map(addresses.map((a,i)=>[a,i]));
   const degree=new Uint32Array(count);
@@ -25,7 +25,25 @@ function layout({addresses,links,root,cluster}) {
     positions[i*3+2]=((hash(a+'z')%1000)/1000-.5)*Math.min(170,75+ring*18);
   });
   // Group direct neighbors around their busiest non-root hub.
-  if(cluster){
+  if(cluster==='category'&&roles){
+    const groups=new Map();
+    for(const {i} of sorted){
+      if(!groups.has(roles[i]))groups.set(roles[i],[]);
+      groups.get(roles[i]).push(i);
+    }
+    const radii=[...groups.values()].map(group=>44*Math.sqrt(group.length)+44);
+    let left=-radii.reduce((sum,r)=>sum+r,0);
+    [...groups.values()].forEach((members,k)=>{
+      const x=left+radii[k];
+      left+=2*radii[k];
+      members.forEach((i,n)=>{
+        const distance=44*Math.sqrt(n+1);
+        positions[i*3]=x+distance*Math.cos(n*2.4);
+        positions[i*3+1]=distance*Math.sin(n*2.4);
+        positions[i*3+2]+=k%2?42:-42;
+      });
+    });
+  }else if(cluster){
     const hubs=sorted.filter(row=>row.d>1).slice(0,8);
     const centers=new Map(hubs.map(({i},n)=>[i,n]));
     const owners=new Map();

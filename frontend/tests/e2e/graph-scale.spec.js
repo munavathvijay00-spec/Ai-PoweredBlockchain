@@ -92,6 +92,27 @@ for(const count of [100,500,1000]) {
         expect(await canvas.evaluate(el=>el.getContext('webgl').getError())).toBe(0);
       }
     }
+    if(count===100){
+      const errors=[];
+      page.on('pageerror',error=>errors.push(error.message));
+      await page.getByRole('button',{name:'Group by category'}).click();
+      await page.getByLabel('Wallet color categories').getByRole('button',{name:'Bridge'}).click();
+      await expect(page.getByText(/2 wallets · 1 observed transfers/)).toBeVisible();
+      await page.getByLabel('Graph asset').selectOption('ETH');
+      await page.getByLabel('Minimum transfer amount').fill('1');
+      await expect(page.getByText('No transfers in this view')).toBeVisible();
+      await canvas.scrollIntoViewIfNeeded();
+      const start=await frames();
+      await expect.poll(frames).toBeGreaterThan(start+2);
+      await page.getByLabel('Minimum transfer amount').fill('0.1');
+      await page.getByLabel('Transfer review score').selectOption('0');
+      await expect(page.getByText('No transfers in this view')).toBeVisible();
+      await page.getByLabel('Transfer review score').selectOption('unknown');
+      await expect(page.getByText(/2 wallets · 1 observed transfers/)).toBeVisible();
+      await page.getByRole('button',{name:'Clear graph filters'}).click();
+      await expect(page.getByText(/100 wallets · 99 observed transfers/)).toBeVisible();
+      expect(errors).toEqual([]);
+    }
     if(count!==500)return;
     await page.getByRole('button',{name:'Pause motion',exact:true}).click();
     await canvas.scrollIntoViewIfNeeded();

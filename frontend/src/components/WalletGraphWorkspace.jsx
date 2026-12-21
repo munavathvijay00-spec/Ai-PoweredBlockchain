@@ -136,6 +136,7 @@ export default function WalletGraphWorkspace({ flagged = [], onSelect }) {
     from_address: edge.source,
     to_address: edge.target,
     value: edge.value ?? edge.value_wei,
+    unit: edge.value==null&&edge.value_wei!=null?'wei':undefined,
     asset: edge.asset || 'ETH',
     category: edge.category || 'external',
     block_number_hex: edge.block_number_hex,

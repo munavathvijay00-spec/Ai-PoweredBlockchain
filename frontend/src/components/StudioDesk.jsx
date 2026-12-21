@@ -30,19 +30,24 @@ export function History({rows,mode,count,seek,playing,toggle,speed,setSpeed}){
 
 function Copilot({edges,root,ai,sample}){
   const [query,setQuery]=useState(''),[question,ask]=useState('Summarize this wallet');
-  const peers=grouped(edges,root);
+  const peers=grouped(edges,root).filter(p=>p.id!==root);
   const incoming=edges.filter(e=>e.to===root),outgoing=edges.filter(e=>e.from===root);
   const q=question.toLowerCase();
   const claims=ai?.grounded?ai.claims?.filter(c=>c.citations?.some(ref=>ref.evidence_urls?.length))||[]:[];
   let answer=root+' has '+incoming.length+' incoming and '+outgoing.length+' outgoing transfers involving '+peers.length+' counterparties in this view.';
-  let sources=[...incoming,...outgoing];
+  let sources=edges.filter(e=>e.from===root||e.to===root);
   let showClaims=false;
-  if(/risk|flag|unusual|pattern|why|fraud/.test(q)){
+  if(/both directions|round trip|return flow|two-way/.test(q)){
+    const matches=peers.filter(p=>p.incoming.length&&p.outgoing.length);
+    sources=matches.flatMap(p=>[p.incoming[0],p.outgoing[0]]);
+    answer=matches.length?matches.length+' counterparties sent and received funds. One record per direction per peer is listed for review. This does not establish that the same funds returned.':'No two-way counterparties in this view.';
+  }else if(/risk|flag|unusual|pattern|why|fraud/.test(q)){
     showClaims=true;
-    sources=edges.filter(e=>(e.from===root||e.to===root)&&Number(e.tx.risk_score)>0).sort((a,b)=>b.tx.risk_score-a.tx.risk_score);
-    answer=sources.length?'Highest recorded review score here is '+sources[0].tx.risk_score+'. Scores prioritize review and cannot establish intent.':'No positive review score available for this wallet in the displayed records.';
+    const scored=sources.filter(e=>e.tx.risk_score!=null&&String(e.tx.risk_score).trim()&&Number.isFinite(Number(e.tx.risk_score)));
+    sources=scored.filter(e=>Number(e.tx.risk_score)>0).sort((a,b)=>b.tx.risk_score-a.tx.risk_score);
+    answer=sources.length?'Highest recorded review score here is '+sources[0].tx.risk_score+'. Scores prioritize review and cannot establish intent.':scored.length?'No positive review score available for this wallet in the displayed records.':'No review scores available in this view. Missing scores do not indicate low risk.';
   }else if(/receiv|send|sent|origin|source|incom|outgo|from|destin/.test(q)){
-    const key=/origin|source|incom|from|sender/.test(q)?'incoming':'outgoing';
+    const key=/origin|source|incom|from|sender|who sent|sent to (me|this)|did (i|this wallet) receive/.test(q)?'incoming':'outgoing';
     const top=peers.sort((a,b)=>b[key].length-a[key].length)[0];
     sources=top?.[key]||[];
     answer=sources.length?(key==='incoming'?'Most frequent direct sender':'Most frequent direct recipient')+' by transfer count is '+top.id+' ('+sources.length+'). Ties show the first match.':'No matching transfers in this view.';
@@ -51,7 +56,7 @@ function Copilot({edges,root,ai,sample}){
     sources=[];
   }else showClaims=true;
   return <div className="cs-deck">
-    <div className="cs-tools">{['Summarize this wallet','Where did funds come from?','Who received the most transfers?','Why was it flagged?'].map(x=><button key={x} onClick={()=>ask(x)}>{x}</button>)}</div>
+    <div className="cs-tools">{['Summarize this wallet','Where did funds come from?','Who received the most transfers?','Why was it flagged?','Who transferred in both directions?'].map(x=><button key={x} onClick={()=>ask(x)}>{x}</button>)}</div>
     <form className="cs-tools" onSubmit={e=>{e.preventDefault();if(query.trim())ask(query.trim())}}>
       <input aria-label="Ask about this wallet" placeholder="Ask about flows, activity or flags" value={query} onChange={e=>setQuery(e.target.value)}/><button>Ask</button>
     </form>

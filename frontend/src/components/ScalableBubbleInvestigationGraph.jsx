@@ -1,5 +1,5 @@
 import {History,Tools,WalletCard,saveReport} from './StudioDesk';
-import {sequence,route,block,amount} from './studioData';
+import {sequence,route,block,amount,matchesTransfer} from './studioData';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 /** Project a directed arc into screen space. Reversing endpoints bends the arc
@@ -156,7 +156,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
  const [cursor,setCursor]=useState(sample?1:null),[speed,setSpeed]=useState(1),[playing,play]=useState(sample&&motion);
  const [source,setSource]=useState(''),[end,setEnd]=useState('');
  const start=source||root, captureRef=useRef(null),pan=useRef({x:0,y:0}),shell=useRef(null);
- const timeline=useMemo(()=>sequence(edges.filter(e=>asset==='ALL'||e.asset===asset)),[edges,asset]);
+ const [minimum,setMinimum]=useState(''),[score,setScore]=useState('');
+ const rolesKey=cluster==='category'?JSON.stringify(addresses.map(id=>walletColors.get(id).role)):'';
+ const timeline=useMemo(()=>sequence(edges.filter(e=>(asset==='ALL'||e.asset===asset)&&matchesTransfer(e,minimum,score))),[edges,asset,minimum,score]);
  const count=Math.min(cursor??timeline.rows.length,timeline.rows.length);
  const seek=value=>{play(false);if(sample)setOpen('');setCursor(value);setSelectedEdge(null);setIsolate(false);setSelected('')};
  const toggle=()=>{if(!playing&&count===timeline.rows.length)seek(0);play(!playing)};
@@ -202,10 +204,10 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
    let alive=true;
    worker.onmessage=event=>{if(!alive)return;if(event.data.error){setError('Graph layout unavailable: '+event.data.error);return;}setLayout(event.data);};
    worker.onerror=()=>{if(alive)setError('Graph layout worker failed.');};
-   worker.postMessage({seq:1,payload:{addresses,links:edges.map(e=>[e.from,e.to]),root,cluster}});
+   worker.postMessage({seq:1,payload:{addresses,links:edges.map(e=>[e.from,e.to]),root,cluster,roles:rolesKey?JSON.parse(rolesKey):null}});
    return()=>{alive=false;worker.terminate();};
  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[addressesKey,edgeKey,root,cluster]);
+ },[addressesKey,edgeKey,root,cluster,rolesKey]);
  useEffect(()=>{
    if(sample||!selected){setBalance(null);return;}
    let active=true;setLoading(true);setBalance(null);
@@ -395,7 +397,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
        const limit=dense?390:375;
        particleEdges=eligible.length<=limit?eligible:Array.from({length:limit},(_,i)=>eligible[Math.floor(i*eligible.length/limit)]);
      }
-     if(motion){
+     if(motion&&particleEdges.length){
        const limit=Math.max(1,Math.floor(particleEdges.length*quality));
        for(let i=0;i<limit;i++){
          const {a,b,active,color:col,seed}=particleEdges[Math.floor(i*particleEdges.length/limit)];
@@ -562,16 +564,24 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
  return <section ref={shell} className={'cs-universe overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]'+(wide?' cs-wide':'')}>
   <div className="cs-tools orbit-tools">
     <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}><span aria-hidden="true">⛶　</span>{wide?'Exit fullscreen':'Fullscreen'}</button>
-    <button aria-pressed={cluster} onClick={()=>setCluster(!cluster)}>{cluster?'Radial layout':'Cluster by hub'}</button>
+    <button aria-pressed={cluster===true} onClick={()=>setCluster(cluster!==true)}>{cluster===true?'Radial layout':'Cluster by hub'}</button>
+    <button aria-pressed={cluster==='category'} onClick={()=>setCluster(cluster==='category'?false:'category')}>Group by category</button>
     <Tools {...{edges:scoped,root,addresses,selected,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen:name=>{if(sample)play(false);setOpen(name)}}}/>
   </div>
   <History {...{rows:timeline.rows,mode:timeline.mode,count,seek,playing,toggle,speed,setSpeed}}/>
   {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
-  <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
-  <div className="border-b border-slate-800 px-4 py-3 text-xs text-slate-300"><label className="flex flex-wrap items-center gap-2">Wallet category <select aria-label="Filter wallet category" className={headerClass} value={categoryFilter} onChange={e=>{play(false);setCategoryFilter(e.target.value);setSelected('');setSelectedEdge(null);setIsolate(false);}}><option value="ALL">All categories</option>{colorLegend.map(({role,name})=><option key={role} value={role}>{name}</option>)}</select></label></div>
-  <details className="border-b border-slate-800 px-4 py-2 text-xs text-slate-300">
+  <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setMinimum("");setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-4 py-3 text-xs text-slate-300"><label className="flex flex-wrap items-center gap-2">Wallet category <select aria-label="Filter wallet category" className={headerClass} value={categoryFilter} onChange={e=>{play(false);setCategoryFilter(e.target.value);setSelected('');setSelectedEdge(null);setIsolate(false);}}><option value="ALL">All categories</option>{colorLegend.map(({role,name})=><option key={role} value={role}>{name}</option>)}</select></label>
+    <label>Minimum {asset==='ALL'?'amount':asset} <input aria-label="Minimum transfer amount" className={headerClass+" w-32"} type="number" min="0" step="any" placeholder={asset==='ALL'?'Select asset':'Any'} disabled={asset==='ALL'} value={minimum} onChange={e=>{seek(null);setMinimum(e.target.valueAsNumber<0?'':e.target.value)}}/></label>
+    <label>Review score <select aria-label="Transfer review score" className={headerClass} value={score} onChange={e=>{seek(null);setScore(e.target.value)}}>
+      <option value="">All scores</option><option value="0">Scored only</option><option value="30">30+</option><option value="70">70+</option><option value="unknown">Unscored</option>
+    </select></label>
+    <button className="secondary-button" onClick={()=>{seek(null);setMinimum('');setScore('');setAsset('ALL');setCategoryFilter('ALL')}}>Clear graph filters</button>
+    {!scoped.length&&<span role="status">No transfers in this view</span>}
+  </div>
+  <details open={cluster==='category'} className="border-b border-slate-800 px-4 py-2 text-xs text-slate-300">
     <summary className="cursor-pointer text-cyan-100">Wallet color key · {colorLegend.length} categories</summary>
-    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" aria-label="Wallet color categories">{colorLegend.map(({role,name,color})=><span key={role} className="inline-flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 rounded-full border" style={{borderColor:'rgb('+color.map(v=>Math.round(v*255)).join(',')+')',background:'rgba('+color.map(v=>Math.round(v*255)).join(',')+',.3)'}}/>{name}</span>)}</div>
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" aria-label="Wallet color categories">{colorLegend.map(({role,name,color})=><button key={role} aria-pressed={categoryFilter===role} onClick={()=>{seek(null);setCategoryFilter(categoryFilter===role?"ALL":role)}} className="aria-pressed:underline inline-flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 rounded-full border" style={{borderColor:'rgb('+color.map(v=>Math.round(v*255)).join(',')+')',background:'rgba('+color.map(v=>Math.round(v*255)).join(',')+',.3)'}}/>{name}</button>)}</div>
     <p className="mt-2 text-slate-400">Registry labels where available. Unlabelled wallets use transfer direction in the loaded graph. Colors do not establish identity or risk.</p>
   </details>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}

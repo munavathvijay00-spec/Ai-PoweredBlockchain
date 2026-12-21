@@ -139,3 +139,40 @@ body:has(.cs-wide,.cs-demo) :is(.trace-guide,.trace-dock){display:none}
 .trace-filters button{background:#102939;border:1px solid #28596c;border-radius:22px;color:#aff4f5;padding:8px 14px;min-height:40px;font-size:13px;max-width:100%;overflow-wrap:anywhere}
 .trace-filters button:hover{background:#1b4259}
 .trace-filters strong{font:12px ui-monospace,monospace;margin:0 5px}
+
+.trace-offline{padding:14px 18px;margin-bottom:14px;background:#2e2019;color:#ffcf99;border:1px solid #85552f;border-radius:14px;font-size:14px}
+.trace-empty{text-align:center;padding:clamp(24px,5vw,64px) 18px;background:radial-gradient(ellipse at top,#10354966,transparent 75%),#080f1c;color:#becde0}
+.trace-empty h3{font:620 clamp(18px,2vw,24px)/1.3 system-ui;color:#eef7ff;letter-spacing:-.03em}
+.trace-empty p{max-width:54ch;margin:10px auto;line-height:1.65}
+.trace-empty.is-error{background:radial-gradient(ellipse at top,#53223a66,transparent 75%),#0b1020}
+.trace-empty button{margin:10px 5px 0;min-height:44px}
+.cs-studio .trace-transfer{border:1px solid #283d56;background:linear-gradient(120deg,#111f33,#0a1323);border-radius:16px;margin:12px 8px;overflow-wrap:anywhere}
+.cs-studio .trace-transfer .workspace-chip,.cs-studio .trace-mobile-context summary{min-height:44px}
+.cs-studio .cs-workspace :is(button,input,select):disabled{cursor:not-allowed}
+.cs-studio .cs-workspace .cs-search-panel input:read-only{opacity:.78;cursor:progress}
+@media(max-width:850px){
+ .cs-studio .cs-workspace :is(input:not([type=checkbox],[type=range]),select){font-size:16px;min-height:44px;max-width:100%}
+ .cs-studio :is(.cs-launch,.cs-mobile-navigation,.cs-monitor-subnav,.cs-tools,.wi-links,.trace-filters) button{min-height:44px}
+ .cs-studio .cs-search-panel form{display:grid;grid-template-columns:minmax(0,1fr)}
+ .cs-studio .cs-search-panel form button{min-height:48px}
+ .cs-studio .trace-progress li{min-width:0;overflow-wrap:anywhere}
+ .cs-studio .cs-workspace .transaction-panel-head{padding:16px;flex-wrap:wrap}
+ .cs-studio .wi-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:400px){
+ .cs-studio .trace-progress li{flex-direction:column;align-items:flex-start}
+ .cs-studio .cs-launch{gap:5px;max-width:100%}
+ .cs-studio .cs-launch button{padding-inline:7px}
+ .trace-guide{gap:4px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .cs-studio :is(.workspace-chip,.primary-button,.secondary-button,.wi-links button,.cs-nav-item,.trace-filters button){transition:transform .16s ease,background-color .16s,border-color .16s,box-shadow .16s}
+ .cs-studio button:enabled:active{transform:scale(.98)}
+ .trace-empty,.trace-offline,.trace-transfer[open]{animation:studio-arrive .25s ease-out}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .cs-studio .cs-workspace :is(.primary-button,.secondary-button,.workspace-chip):enabled:hover{transform:translateY(-2px);box-shadow:0 5px 16px #29d6ff22!important}
+}
+@media(prefers-reduced-motion:reduce){
+ .cs-studio *, .cs-studio *::before,.cs-studio *::after,.trace-guide *,.trace-dock *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

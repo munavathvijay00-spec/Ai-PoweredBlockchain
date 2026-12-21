@@ -5,6 +5,7 @@ Not a complete wallet history. No fabricated events, no provenance inference.
 import asyncio
 from collections import OrderedDict
 from time import monotonic
+import json
 import math
 import re
 from urllib.parse import urlsplit
@@ -190,7 +191,7 @@ async def wallet_indexed_transfers(
             erc1155_metadata = transfer.get("erc1155Metadata")
             raw_contract = transfer.get("rawContract")
             key = (
-                ("provider", provider_id)
+                ("provider", transfer.get("hash"), provider_id)
                 if provider_id
                 else (
                     "fallback",
@@ -199,8 +200,8 @@ async def wallet_indexed_transfers(
                     transfer.get("from"),
                     transfer.get("to"),
                     token_id,
-                    str(erc1155_metadata),
-                    str(raw_contract),
+                    json.dumps(erc1155_metadata, sort_keys=True),
+                    json.dumps(raw_contract, sort_keys=True),
                     transfer.get("value"),
                 )
             )
@@ -258,44 +259,90 @@ async def wallet_indexed_transfers(
 def _event_key(row):
     if row.get("unique_id"):
         return row.get("hash"), row["unique_id"]
-    return tuple(str(row.get(k)) for k in (
+    return tuple(json.dumps(row.get(k), sort_keys=True) for k in (
         "hash", "category", "from_address", "to_address", "token_id",
         "raw_contract", "erc1155_metadata", "value"))
 
 
+async def _direction_page(address, direction, cursor, deadline):
+    outgoing = direction == "outgoing"
+    try:
+        return await asyncio.wait_for(
+            wallet_indexed_transfers(address, 50, cursor if outgoing else None,
+                                     None if outgoing else cursor, outgoing, not outgoing, True, True),
+            timeout=max(0, deadline - monotonic()))
+    except (HTTPException, asyncio.TimeoutError):
+        return None
+
+
 async def _history(address, first, budget=3):
-    """Follow only unfinished directions. Never discard a usable page on timeout."""
-    result = dict(first, pages_loaded=1, history_interrupted=False)
+    """Each direction has its own cursor chain and shares the same time budget."""
+    result = dict(first, pages_loaded=1)
     events = {_event_key(t): t for t in first["transfers"]}
-    directions = ("outgoing", "incoming")
-    used = set()
     deadline = monotonic() + budget
-    for _ in range(2):
-        cursors = [result.get(d + "_next_page_key") for d in directions]
-        if not any(cursors):
-            break
-        if any(c and (not isinstance(c, str) or len(c) > 2048 or (d, c) in used)
-               for d, c in zip(directions, cursors)):
-            result["history_interrupted"] = True
-            break
-        used.update((d, c) for d, c in zip(directions, cursors) if c)
-        out, inc = cursors
+
+    async def follow(direction):
+        key = direction + "_next_page_key"
+        cursor = first.get(key)
+        used, rows = set(), []
+        count = 0 if direction in first.get("failed_directions", []) else 1
+        reason = "provider" if not count else None
+        while cursor and not reason:
+            if not isinstance(cursor, str) or len(cursor) > 2048 or cursor in used:
+                reason, cursor = "invalid_cursor", None
+                break
+            if count >= 5:
+                break
+            if monotonic() >= deadline:
+                reason = "deadline"
+                break
+            used.add(cursor)
+            page = await _direction_page(address, direction, cursor, deadline)
+            if page is None:
+                reason = "provider"
+                break
+            count += 1
+            rows.extend(page["transfers"])
+            cursor = page.get(key)
+        return direction, rows, count, cursor, reason
+
+    failures, counts = {}, {}
+    for d, rows, count, cursor, reason in await asyncio.gather(follow("outgoing"), follow("incoming")):
+        counts[d] = count
+        if reason:
+            failures[d] = reason
+        result[d + "_next_page_key"] = cursor
+        result[d + "_has_more"] = bool(cursor)
+        for row in rows:
+            events.setdefault(_event_key(row), row)
+
+    def block(row):
         try:
-            page = await asyncio.wait_for(
-                wallet_indexed_transfers(address, 50, out, inc, bool(out), bool(inc), True, True),
-                timeout=max(0, deadline - monotonic()))
-        except (HTTPException, asyncio.TimeoutError):
-            result["history_interrupted"] = True
-            break
-        result["pages_loaded"] += 1
-        for event in page["transfers"]:
-            events.setdefault(_event_key(event), event)
-        for d in directions:
-            key = d + "_next_page_key"
-            result[key] = page.get(key)
-            result[d + "_has_more"] = bool(result[key])
-    result.update(transfers=list(events.values()), returned=len(events))
+            return int(row.get("block_number_hex"), 16)
+        except (ValueError, TypeError):
+            return -1
+
+    result.update(transfers=sorted(events.values(), key=block, reverse=True), returned=len(events),
+                  pages_loaded=max(counts.values()), direction_pages=counts,
+                  history_interrupted=bool(failures), interruptions=failures)
+    if failures:
+        result["coverage"] = "Incomplete history for " + ", ".join(failures) + ". " + first.get("coverage", "")
     return result
+
+
+async def _first_sample(key, deadline):
+    directions = ("outgoing", "incoming")
+    pages = await asyncio.gather(*(_direction_page(key, d, None, deadline) for d in directions))
+    usable = [page for page in pages if page is not None]
+    if not usable or (len(usable) == 1 and not usable[0]["transfers"]):
+        raise HTTPException(status_code=502, detail="Indexed history unavailable")
+    first = dict(usable[0], transfers=[t for page in usable for t in page["transfers"]],
+                 queried_directions=list(directions), failed_directions=[])
+    for d, page in zip(directions, pages):
+        if page is None:
+            first["failed_directions"].append(d)
+        first[d + "_next_page_key"] = (page or {}).get(d + "_next_page_key")
+    return first
 
 
 _samples = OrderedDict()
@@ -313,8 +360,8 @@ async def indexed_sample(address, count=50, outgoing=None, incoming=None,
         if cached and cached[0] > monotonic():
             return cached[1]
         start = monotonic()
-        result = await wallet_indexed_transfers(key, 50, None, None, True, True, True, True)
-        result = await _history(key, result, min(3, 7 - (monotonic() - start)))
+        result = await _first_sample(key, start + 6)
+        result = await _history(key, result, min(5, 7 - (monotonic() - start)))
         _samples[key] = (monotonic() + (10 if result["history_interrupted"] else 45), result)
         _samples.move_to_end(key)
         if not result["transfers"]:
@@ -397,6 +444,8 @@ async def wallet_indexed_graph(
         },
         "historical_completeness": False,
         "scope": result["coverage"],
+        "interruptions": result.get("interruptions", {}),
+        "direction_pages": result.get("direction_pages", {}),
         "pages_loaded": result.get("pages_loaded", 1),
         "history_interrupted": result.get("history_interrupted", False),
         "provenance_warning": "Transfer edges establish recorded movements, not common ownership, laundering, beneficial ownership, or final destination.",
@@ -463,9 +512,11 @@ async def wallet_evidence_report(
     include_internal: bool = Query(True),
     include_nfts: bool = Query(True),
     repo: TransactionRepository = Depends(get_transaction_repo),
+    history: bool = Query(False),
 ):
     """Deterministic, source-linked investigation summary without unverified AI claims."""
-    result = await wallet_indexed_transfers(
+    loader = indexed_sample if history is True else wallet_indexed_transfers
+    result = await loader(
         address,
         per_direction,
         outgoing_page_key,
@@ -549,6 +600,8 @@ async def wallet_evidence_report(
             "reason": "No independently labeled representative holdout set is available. Rules are review cues, not validated threat detection.",
         },
         "coverage_details": {
+            "interruptions": result.get("interruptions", {}),
+            "direction_pages": result.get("direction_pages", {}),
             "categories": result["categories"],
             "sort": "newest_first",
             "page_size_per_direction": per_direction,

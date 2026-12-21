@@ -56,7 +56,7 @@ function Baseline({model}){
       {model.above_training_range?.length>0&&<p>Above the training maximum for {model.above_training_range.join(', ')}. Missing history can make activity gaps look longer.</p>}
       {model.differences.map(d=><div className="wi-row" key={d.feature}><span>{d.feature}</span><b>{fmt(d.feature,d.observed)} vs {fmt(d.feature,d.typical)}</b></div>)}
       <small>Observed vs training median. Descriptive differences, not causal explanations or fraud probabilities.</small>
-      <Sources hashes={model.hashes}/></>:<p>{model?.status==='constant_history'?'Earlier activity shows too little variation to rank.':model?.status==='insufficient_history'?'No anomaly score yet. More distinct blocks with wallet activity are needed.':'Model unavailable. No score issued.'}</p>}
+      <Sources hashes={model.hashes}/></>:<p>{model?.status==='incomplete_history'?'History was interrupted. Retry before interpreting gaps in activity.':model?.status==='constant_history'?'Earlier activity shows too little variation to rank.':model?.status==='insufficient_history'?'No anomaly score yet. More distinct blocks with wallet activity are needed.':'Model unavailable. No score issued.'}</p>}
   </article>;
 }
 
@@ -81,7 +81,7 @@ export default function WalletIntelligence({wallet,result,loading}){
         <div className="wi-track" aria-label="Incoming share"><i style={{width:(100*contract.incoming_records/(q.accepted||1))+'%'}}/></div>
         <div className="wi-row"><span>In {contract.incoming_records}</span><span>Out {contract.outgoing_records}</span></div>
         <p>{contract.unique_counterparties} direct peers · {q.accepted-q.missing_time} dated transfers</p>
-        <small>{q.pages_loaded ? `Fetched ${q.pages_loaded} page${q.pages_loaded===1?'':'s'}. ` : ''}{q.history_interrupted?'History interrupted. ':q.truncated?'Sample cap reached. ':''}Limited history. Graph filters do not affect these counts.</small>
+        <small>{q.direction_pages?.incoming!=null ? `Pages fetched · ${q.direction_pages.incoming} incoming / ${q.direction_pages.outgoing} outgoing. ` : q.pages_loaded ? `Fetched ${q.pages_loaded} page${q.pages_loaded===1?'':'s'}. ` : ''}{q.provider_failed?'Provider unavailable. Using stored records. ':q.history_interrupted?`History interrupted (${Object.keys(q.interruptions||{}).join(', ')||'partial'}). `:q.truncated?'Sample cap reached. ':''}Limited history. Graph filters do not affect these counts.</small>
       </article>
       <Baseline model={result.behavior}/>
       <article>

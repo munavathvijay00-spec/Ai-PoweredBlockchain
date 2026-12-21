@@ -147,7 +147,7 @@ export const api = {
     return request(`/wallets/${encodeURIComponent(address)}/graph?${params}`, 25000);
   },
   getFundFlow: (address, depth = 3, limit = 300) => request(`/wallets/${encodeURIComponent(address)}/fund-flow?depth=${depth}&limit=${limit}&per_hop_limit=160`, 30000),
-  getWalletReport: address => request(`/wallets/${encodeURIComponent(address)}/investigation-report?per_direction=50`, 30000),
+  getWalletReport: address => request(`/wallets/${encodeURIComponent(address)}/investigation-report?per_direction=50&history=true`, 30000),
   getWalletCoverageSummary: address => request(`/wallets/${encodeURIComponent(address)}/coverage-summary`, 15000),
   askWallet: async (address, question, previous, useProvider) => {
     await ensureViewerSession();

@@ -67,6 +67,8 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
             elif not rows or len(valid) >= len(clean):
                 rows, clean, quality = candidate, valid, stats
                 source = "indexed_provider"
+                quality["direction_pages"] = sample.get("direction_pages", {})
+                quality["interruptions"] = sample.get("interruptions", {})
                 quality["pages_loaded"] = sample.get("pages_loaded", 1)
                 quality["history_interrupted"] = sample.get("history_interrupted", False)
                 more = bool(sample.get("incoming_next_page_key") or sample.get("outgoing_next_page_key"))
@@ -90,6 +92,7 @@ async def _load(address: str, limit: int, rapid_minutes: int, repo: TransactionR
     blocks = [r["block_number"] for r in clean if r.get("block_number")]
     if blocks:
         quality["block_range"] = [min(blocks), max(blocks)]
+    quality["provider_failed"] = provider_failed
     quality["source"] = source
     quality["truncated"] = more or len(rows) > limit
     analysis = analyze_wallet(wallet, clean, rapid_minutes=rapid_minutes)
@@ -131,7 +134,12 @@ async def _investigate(address: str, limit: int, rapid_minutes: int, repo: Trans
 async def _run_investigation(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
     wallet, clean, quality, analysis = await _load(address, limit, rapid_minutes, repo)
     analysis["quality"] = quality
-    result, analysis["behavior"] = await asyncio.gather(investigate_wallet(analysis), _model(wallet, clean))
+    if quality.get("history_interrupted"):
+        result = await investigate_wallet(analysis)
+        analysis["behavior"] = dict(status="incomplete_history", minimum_blocks=MIN_BLOCKS,
+                                    active_blocks=len({r["block_number"] for r in clean if r.get("block_number")}))
+    else:
+        result, analysis["behavior"] = await asyncio.gather(investigate_wallet(analysis), _model(wallet, clean))
     contract = result.get("evidence_contract") or {}
     finding_index = {item.get("finding_id"): item for item in contract.get("findings") or [] if item.get("finding_id")}
     citations = {

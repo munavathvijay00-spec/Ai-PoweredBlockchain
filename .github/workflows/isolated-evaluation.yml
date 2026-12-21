@@ -1,4 +1,4 @@
-name: Isolated benchmark reproduction
+name: Isolated benchmark reproduction v2
 on:
   push:
     branches: [evaluation/reproduce-09b980c]
@@ -43,25 +43,111 @@ jobs:
           print('FETCH',len(rows),len(unique))
           rows=list(unique.values())
           print('CORPUS',hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest())
-          m._load_external_rows = AsyncMock(return_value=rows)
-          groups=m._partition_rows(rows)
-          print('COUNTS', {k:[len(v),sum(r['label'] for r in v)] for k,v in groups.items()})
-          for k,v in groups.items():
-              print("GAS",k,[[sum(r["gas"]==21000 for r in v if r["label"]==i),sum(r["label"]==i for r in v)] for i in [0,1]])
+          from collections import defaultdict, Counter
+          import csv, time
           import numpy as np
-          from sklearn.tree import DecisionTreeClassifier
-          from sklearn.metrics import roc_auc_score
-          for k,v in groups.items():
-              print('DATES', k, [(min(ts),max(ts)) for i in (0,1) for ts in [[str(r['block_timestamp_text'])[:10] for r in v if r['label']==i]]])
-          def xy(k):
-              return np.asarray([m._vector(r) for r in groups[k]]), np.array([r['label'] for r in groups[k]])
-          x,y=xy('train')
-          z,t=xy('test')
-          for j,name in enumerate(m.FEATURE_COLUMNS):
-              tree=DecisionTreeClassifier(max_depth=1,random_state=42).fit(x[:,[j]],y)
-              print('STUMP',name,tree.tree_.threshold[0],roc_auc_score(t,tree.predict_proba(z[:,[j]])[:,1]))
-          with tempfile.TemporaryDirectory() as d:
-              os.chdir(d)
-              meta=asyncio.run(m.train_independent_model())
-              print('RESULT',json.dumps({k:meta[k] for k in ['threshold','address_overlap_counts','test_metrics','holdout_audit']}))
+          from sklearn.metrics import confusion_matrix, roc_auc_score, brier_score_loss
+          from sklearn.linear_model import LogisticRegression
+          from sklearn.ensemble import HistGradientBoostingClassifier
+          
+          # Build connected components before balancing, including shared recipients.
+          parent = {}
+          def root(x):
+              parent.setdefault(x, x)
+              while parent[x] != x:
+                  parent[x] = parent[parent[x]]
+                  x = parent[x]
+              return x
+          
+          def endpoints(r):
+              return [r[k] or r["tx_hash"] for k in ("from_address", "to_address")]
+          
+          for r in rows:
+              a, c = endpoints(r)
+              parent[root(a)] = root(c)
+          components = defaultdict(list)
+          for r in rows:
+              components[root(endpoints(r)[0])].append(r)
+          
+          # Allocate intact components to minimize relative class-count errors.
+          fractions = np.array([.65, .10, .10, .15])
+          target = fractions[:, None] * np.bincount([r["label"] for r in rows])
+          counts = np.zeros_like(target)
+          parts = [[], [], [], []]
+          for group in sorted(components.values(), key=lambda v: (-len(v), v[0]["tx_hash"])):
+              n = np.bincount([r["label"] for r in group], minlength=2)
+              cost = ((counts + n - target)**2 - (counts - target)**2) / target.sum(axis=0)**2
+              i = cost.sum(axis=1).argmin()
+              counts[i] += n
+              parts[i].extend(group)
+          
+          print("COUNTS", counts.tolist(), "largest", max(map(len,components.values())))
+          addresses = [{x for r in part for x in endpoints(r)} for part in parts]
+          assert sum(map(len,addresses)) == len(set.union(*addresses))
+          assert counts.min() >= 10, "insufficient class support"
+          cols = ("value_log_eth", "gas_log", "gas_price_log_gwei")
+          def features(records):
+              return np.array([[f[k] for k in cols] for f in map(m.build_features,records)])
+          
+          def matrix(records):
+              return features(records), np.array([r["label"] for r in records])
+          
+          x,y = matrix(parts[0])
+          cx,cy = matrix(parts[1])
+          vx,vy = matrix(parts[2])
+          tx,ty = matrix(parts[3])
+          model = HistGradientBoostingClassifier(max_depth=4,max_iter=180,learning_rate=.06,
+              max_leaf_nodes=15,l2_regularization=1.5,random_state=42,early_stopping=False)
+          model.fit(x,y,sample_weight=m._balanced_sample_weight(y))
+          def raw(x):
+              return model.predict_proba(x)[:,1]
+          
+          platt = LogisticRegression().fit(model.decision_function(cx)[:,None],cy)
+          def calibrated(x):
+              return platt.predict_proba(model.decision_function(x)[:,None])[:,1]
+          
+          score = min([raw,calibrated],key=lambda f:brier_score_loss(vy,f(vx)))
+          threshold = m._best_threshold(vy,score(vx))
+          print("RESULT",score.__name__,threshold,"validation Brier",*[brier_score_loss(vy,f(vx)) for f in (raw,calibrated)])
+          print("RESULT",confusion_matrix(ty,score(tx)>=threshold).tolist(),m._metrics(ty,score(tx),threshold),"raw Brier",brier_score_loss(ty,raw(tx)))
+          seen = set.union(*addresses)
+          def usable(t):
+              return (t["hash"].lower() not in unique and t["from"]["hash"].lower() not in seen
+                      and (t.get("to") or {}).get("hash","").lower() not in seen
+                      and all(t.get(k) is not None for k in ("gas_limit","gas_price","value","timestamp")))
+          
+          def evaluate(name,records):
+              if records:
+                  p = score(features([dict(value=t["value"],gas=t["gas_limit"],gas_price=t["gas_price"]) for t in records]))
+                  dates = sorted(t["timestamp"][:10] for t in records)
+                  print("RESULT",name,len(p),int((p>=threshold).sum()),dates[0],dates[-1])
+          
+          base="https://eth.blockscout.com/api/v2/transactions"
+          with httpx.Client(timeout=12,follow_redirects=True) as client:
+              response=client.get(base)
+              print("FETCH recent",response.status_code)
+              if response.is_success:
+                  evaluate("unlabelled recent", [t for t in response.json()["items"] if usable(t)])
+              source=client.get("https://raw.githubusercontent.com/DS2L/Poison-Hunter/29971230d87ba7b7ea610c9ac4776f7a35751f39/phishing_transfers_sample.csv")
+              source.raise_for_status()
+              hashes=sorted({r["tx_hash"].lower() for r in csv.DictReader(io.StringIO(source.text))})
+              records=[]
+              errors=Counter()
+              for h in hashes:
+                  if not b.TX_HASH.fullmatch(h): continue
+                  try:
+                      time.sleep(.35)
+                      res=client.get(base+"/"+h)
+                      if not res.is_success:
+                          errors[res.status_code]+=1
+                          if res.status_code in (403,429) or sum(errors.values())>=6: break
+                          continue
+                      t=res.json()
+                      if t["hash"].lower()==h and usable(t):
+                          records.append(t)
+                  except httpx.HTTPError:
+                      errors["network"]+=1
+                      if sum(errors.values())>=6: break
+              print("FETCH external",len(hashes),len(records),errors)
+              evaluate("phishing positive only",records)
           PY

@@ -9,11 +9,14 @@ function graph(n) {
   })),scope:'Synthetic test evidence',next_page_keys:{incoming:null,outgoing:null}};
 }
 for(const count of [100,500,1000]) {
-  test('canonical Investigate can render '+count+' synthetic wallet nodes',async ({page})=>{
+  test('canonical Investigate can render '+count+' synthetic wallet nodes',async ({page},testInfo)=>{
     await page.addInitScript(()=>{
       for(const [type,method] of [[WebGLRenderingContext,'clear'],[CanvasRenderingContext2D,'clearRect']]){
         const original=type.prototype[method];
         type.prototype[method]=function(...args){
+          const times=this.canvas.times??=[];
+          if(times.length<100)times.push(performance.now());
+          this.canvas.renderer=method;
           this.canvas.frames=(this.canvas.frames||0)+1;
           return original.apply(this,args);
         };
@@ -36,6 +39,19 @@ for(const count of [100,500,1000]) {
     await canvas.scrollIntoViewIfNeeded();
     const frames=()=>canvas.evaluate(el=>el.frames||0);
     await expect.poll(frames).toBeGreaterThan(1);
+    await expect.poll(frames,{timeout:20000}).toBeGreaterThan(10);
+    const stats=await canvas.evaluate(el=>{
+      const t=el.times.slice(-10);
+      return {renderer:el.renderer,fps:Math.round(9000/(t[9]-t[0])),
+        largestGap:Math.round(Math.max(...t.slice(1).map((v,i)=>v-t[i]))),
+        pixels:el.width*el.height};
+    });
+    console.log('Graph sample',testInfo.project.name,count,JSON.stringify(stats));
+    expect(stats.pixels).toBeGreaterThan(0);
+    const zoom=page.getByRole('button',{name:'Zoom in',exact:true});
+    const box=await zoom.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width+1);
     if(count!==500)return;
     await page.getByRole('button',{name:'Pause motion',exact:true}).click();
     await canvas.scrollIntoViewIfNeeded();

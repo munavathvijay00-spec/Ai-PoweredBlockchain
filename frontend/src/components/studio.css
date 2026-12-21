@@ -31,10 +31,26 @@ body:has(.cs-demo){overflow:hidden}
 .cs-trace strong{color:#bafdea}
 .cs-bars,.cs-heat{display:flex;gap:3px;align-items:flex-end;height:32px}
 .cs-bars i,.cs-heat button{flex:1;min-width:0;border-radius:3px}
-.cs-heat button{background:#66e3fb;height:15px;cursor:crosshair}
+.cs-heat button{background:#66e3fb;height:100%;cursor:pointer;padding:0;border:0}
+.cs-heat button[aria-pressed=true]{opacity:1!important;background:#ffb472;box-shadow:inset 0 0 0 2px #fff0cf}
+.cs-heat button:focus-visible{outline:2px solid white;outline-offset:1px}
 .cs-heat button:hover,.cs-heat button:focus-visible{opacity:1!important;background:#ffb472}
 .cs-wave{grid-template-columns:minmax(190px,1fr) minmax(0,2fr);align-items:center;gap:20px;border:1px solid #243c54;border-radius:14px;padding:18px 24px}
-.cs-wave svg{width:100%;height:66px}.cs-heat{height:20px;margin-bottom:4px}
+.cs-wave svg{width:100%;height:66px}.cs-wave>div:last-child{container-type:inline-size;min-width:0}
+.cs-heat{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));height:auto;grid-auto-rows:28px;margin:6px 0 8px}
+.cs-interval-caption{display:block;font-variant-numeric:tabular-nums;min-height:3.2em}
+@container (width < 648px){
+  .cs-heat{grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:36px;gap:4px}
+}
+@container (width < 336px){
+  .cs-heat{grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:44px}
+}
+@media(pointer:coarse){
+  .cs-heat{grid-auto-rows:44px}
+  @container (width < 576px){
+    .cs-heat{grid-template-columns:repeat(6,minmax(0,1fr))}
+  }
+}
 .cs-wave small,.cs-deck small{color:#a6bfd7;font-size:12px}
 .cs-universe canvas{background:radial-gradient(ellipse at center,#10264875,transparent 72%),radial-gradient(#648bc32b .8px,transparent 1px);background-size:auto,39px 39px}
 .cs-wide canvas{height:clamp(440px,68vh,1150px)!important}

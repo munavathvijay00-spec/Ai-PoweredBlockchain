@@ -73,7 +73,26 @@ function Findings({ report, copilot }) {
   </section>;
 }
 
+const sources=['Fund flow','Transfer report','Coverage','Wallet analysis'];
+function SourceProgress({states}){
+  const pending=states.filter(x=>x==='Loading').length;
+  const failed=states.filter(x=>x==='Unavailable').length;
+  return <section className="trace-progress" aria-label="Investigation requests">
+    <header role="status">{pending?'Retrieving wallet evidence':failed?'Some sources unavailable':'Responses received'}
+      <span>{states.length-pending} / {states.length} requests finished</span></header>
+    <ol>{sources.map((source,i)=><li key={source} data-state={states[i]}>
+      <i aria-hidden="true">{states[i]==='Received'?'✓':states[i]==='Unavailable'?'!':''}</i>
+      <div>{source}<small>{states[i]}</small></div>
+    </li>)}</ol>
+  </section>
+}
+
 function Investigation() {
+  const [states,setStates]=useState([]);
+  function track(index,request,accept){
+    const mark=status=>setStates(old=>old.map((s,i)=>i===index?status:s));
+    return request.then(value=>{accept(value);mark('Received')},error=>{mark('Unavailable');throw error});
+  }
   const [address, setAddress] = useState('');
   const [wallet, setWallet] = useState('');
   const [flow, setFlow] = useState(null);
@@ -88,12 +107,13 @@ function Investigation() {
     if(loading)return;
     const target = address.trim();
     if (!VALID.test(target)) { setError(/^0x[a-fA-F0-9]{64}$/.test(target)?'This looks like a transaction hash. Copy the 42-character From or To address instead.':'Enter a valid Ethereum address.'); return; }
+    setStates(sources.map(()=>'Loading'));
     setLoading(true); setError(''); setWallet(target.toLowerCase()); setFlow(null); setReport(null); setCoverage(null); setCopilot(null);
     const [flowResult, reportResult, coverageResult, aiResult] = await Promise.allSettled([
-      api.getFundFlow(target).then(setFlow),
-      api.getWalletReport(target).then(setReport),
-      api.getWalletCoverageSummary(target).then(setCoverage),
-      api.getCopilot(target).then(setCopilot),
+      track(0,api.getFundFlow(target),setFlow),
+      track(1,api.getWalletReport(target),setReport),
+      track(2,api.getWalletCoverageSummary(target),setCoverage),
+      track(3,api.getCopilot(target),setCopilot),
     ]);
     if (![flowResult, reportResult, coverageResult].some(result => result.status === 'fulfilled')) setError(aiResult.status==='fulfilled'?'Wallet analysis loaded. Other evidence services are temporarily unavailable.':'Investigation services are temporarily unavailable.');
     else if (flowResult.status === 'rejected') setError('Indexed evidence loaded, but native fund-flow is temporarily unavailable.');
@@ -103,6 +123,7 @@ function Investigation() {
 
   return <div className="min-h-screen bg-[#0d1628] text-slate-100"><main className="platform-shell cs-investigate-main space-y-5 py-6">
     <section className="panel-strong cs-search-panel p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">Address lookup</p><h2 className="mt-2 text-xl font-semibold text-white">Start an investigation</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Enter any Ethereum address to inspect observed activity, fund-flow connections and supporting evidence.</p></div><span className="cs-search-tag">MAINNET / ETH</span></div><form onSubmit={investigate} className="mt-5 flex flex-col gap-3 sm:flex-row"><input value={address} onChange={event => setAddress(event.target.value)} className="soft-input min-w-0 flex-1 font-mono" placeholder="0x… Ethereum wallet address" aria-label="Ethereum wallet address" autoComplete="off" spellCheck="false" /><button className="primary-button sm:min-w-44" disabled={loading}>{loading ? 'Building intelligence…' : 'Investigate wallet'}</button></form>{error && <p role="alert" className="mt-3 text-sm text-amber-200">{error}</p>}</section>
+    {states.length>0&&<SourceProgress states={states}/>}
     {!wallet && <section className="cs-intro-steps" aria-label="Investigation process"><div className="cs-step"><span>01</span><strong>Find a wallet</strong><p>Search a valid Ethereum address to establish the investigation scope.</p></div><div className="cs-step"><span>02</span><strong>Inspect the network</strong><p>Review observed transfer paths, amounts, assets and connected addresses.</p></div><div className="cs-step"><span>03</span><strong>Verify evidence</strong><p>Open individual transaction references and check coverage limitations.</p></div></section>}
     {wallet && <WorkflowRail hasEvidence={Boolean(flow)} />}
     {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">Evidence findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length || 0}</p></div></section>}
@@ -219,7 +240,7 @@ export default function AppV4() {
             <strong>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</strong>
           </div>
           <div className="cs-topbar-meta"><span className="cs-topbar-dot" aria-hidden="true" /> Ethereum mainnet <span className="cs-topbar-divider" /> Research prototype</div>
-        <StudioNav setWorkspace={setWorkspace}/></header>
+        <StudioNav workspace={workspace} setWorkspace={setWorkspace}/></header>
         <div className="cs-mobile-navigation" aria-label="Workspace navigation">
           {areas.map(area => <button key={area.id} type="button" className={workspace === area.id ? 'cs-mobile-active' : ''} aria-current={workspace === area.id ? 'page' : undefined} onClick={() => setWorkspace(area.id)}>{area.title}</button>)}
         </div>

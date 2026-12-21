@@ -91,3 +91,46 @@ body:has(.cs-demo){overflow:hidden}
 .wi-quality p{grid-column:1/-1}
 .wi-chat summary{color:#b7eeff;cursor:pointer;font-weight:600}
 .wi-chat label input{accent-color:#66dbff}
+
+.trace-progress,.trace-context,.trace-guide,.trace-dock{color:#eef6ff;font:500 14px/1.5 system-ui,sans-serif}
+.trace-progress{border:1px solid #283a52;border-radius:18px;background:linear-gradient(110deg,#0d192a,#101329);padding:20px}
+.trace-progress header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:16px}
+.trace-progress header span,.trace-progress small,.trace-context small{display:block;color:#b2c4d9;font:12px/1.6 ui-monospace,monospace}
+.trace-progress ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:15px}
+.trace-progress li{display:flex;align-items:center;gap:10px;border-top:2px solid currentColor;padding:13px 0 0;color:#70f1d7}
+.trace-progress li div{color:#e0ebff}
+.trace-progress i{border:1px solid currentColor;flex:none;width:24px;height:24px;display:grid;place-items:center;border-radius:50%;font-style:normal}
+.trace-progress [data-state=Unavailable]{color:#ffba88}
+.trace-progress [data-state=Loading]{color:#a4adff}
+.trace-progress [data-state=Loading] i{border:2px solid #424875;border-top-color:#a5bfff}
+.trace-guide,.trace-dock{display:flex;position:fixed;z-index:80;bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:6px;gap:8px;align-items:center;border:1px solid #537092;border-radius:25px;background:#091326f5;box-shadow:0 12px 38px #0009;max-width:96vw}
+.trace-guide span{font-size:13px;text-align:center;min-width:min(190px,48vw)}
+.trace-guide button,.trace-dock button{min-width:44px;height:44px;border-radius:20px;background:#192d46;color:#bdeaff}
+.trace-dock button{padding:0 17px;display:flex;align-items:center;gap:8px;font-size:13px}
+.trace-dock span,.trace-guide button{font-size:20px}
+.trace-dock [aria-current],.trace-guide button:hover:enabled{color:#081526;background:#88f1e1}
+.trace-guide button:disabled{opacity:.45}
+body:has(.cs-wide,.cs-demo) :is(.trace-guide,.trace-dock){display:none}
+.cs-studio:has(.cs-launch:is([data-present=true],[data-compact=true])) .cs-workspace{padding-bottom:110px}
+.cs-studio:has(.cs-launch[data-present=true]) .cs-topbar{position:sticky;top:0;z-index:60}
+.cs-launch[data-present=true] .cs-collapse{display:none}
+.cs-studio .scene-focus{outline:2px solid #78e4f2;outline-offset:3px;box-shadow:0 0 40px #39cfff24!important;scroll-margin:90px 0 100px}
+.cs-studio .cs-transaction-scroll{max-height:76vh;border-radius:14px;border:1px solid #26384e}
+.cs-studio .cs-transaction-table thead{position:sticky;top:0;z-index:3}
+.cs-studio .cs-transaction-table th[aria-sort]{background:#19314c;color:#9efaf2}
+.cs-studio .cs-ledger-row{background:#0a1120;border-bottom:1px solid #1f3047}
+.cs-studio .cs-ledger-row[data-expanded=true]{background:#11283c;box-shadow:inset 3px 0 #7df5dc}
+.cs-studio .cs-transaction-table .trace-context-row td{width:auto;padding:0;white-space:normal}
+.trace-context{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:18px;background:linear-gradient(110deg,#10273a,#12162d);padding:20px;border-bottom:1px solid #385369}
+.trace-context strong{display:block;font:12px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:normal}
+.trace-context a,.trace-mobile-context summary{color:#89e8fa;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+.trace-mobile-context .trace-context{grid-template-columns:minmax(0,1fr);padding:14px;border-radius:12px}
+.trace-mobile-context summary{padding:10px 0}
+.cs-studio .cs-workspace .cs-filter-panel{background:linear-gradient(115deg,#101f34,#11132a)!important;border-radius:17px!important}
+@media(max-width:850px){.trace-dock{display:none}.trace-progress ol{grid-template-columns:repeat(2,minmax(0,1fr))}.trace-progress{padding:14px}.trace-progress li{font-size:13px;gap:6px}}
+@media(prefers-reduced-motion:no-preference){
+ .trace-progress [data-state=Loading] i{animation:trace-spin .85s linear infinite}
+ .trace-context,.trace-progress,.scene-focus{animation:studio-arrive .24s ease-out}
+ .trace-guide button,.trace-dock button,.cs-ledger-row{transition:background-color .2s}
+}
+@keyframes trace-spin{to{transform:rotate(360deg)}}

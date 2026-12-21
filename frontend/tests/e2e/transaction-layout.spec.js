@@ -63,3 +63,22 @@ test('medium workstation switches to readable transaction cards without horizont
   const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(horizontalOverflow).toBeLessThanOrEqual(1);
 });
+
+test('compact navigation, transaction evidence and presentation guide', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await mockMonitor(page);
+  await page.getByRole('button',{name:'Show context +'}).first().click();
+  await expect(page.getByRole('table').getByRole('link',{name:'Verify on Etherscan'})).toHaveAttribute('href','https://etherscan.io/tx/'+tx.hash);
+  await page.getByRole('button',{name:'Hide context −'}).click();
+  await page.getByRole('button',{name:'Hide sidebar'}).click();
+  await expect(page.getByRole('navigation',{name:'Compact workspace'})).toBeVisible();
+  await page.getByRole('button',{name:'Present',exact:true}).click();
+  const guide=page.getByRole('navigation',{name:'Presentation guide'});
+  await expect(guide).toContainText('Overview');
+  await guide.getByRole('button',{name:'Next scene'}).click();
+  await expect(guide).toContainText('Network status');
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  await page.getByRole('navigation',{name:'Compact workspace'}).getByRole('button',{name:'Investigate'}).click();
+  await expect(page.getByRole('textbox',{name:'Ethereum wallet address'})).toBeVisible();
+});

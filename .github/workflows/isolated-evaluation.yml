@@ -1,0 +1,42 @@
+name: Isolated benchmark reproduction
+on:
+  push:
+    branches: [evaluation/reproduce-09b980c]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==1.26.4 scikit-learn==1.5.2 loguru==0.7.2 httpx==0.28.1
+      - name: Measure held-out predictions without database writes
+        run: |
+          python -u - <<'PY'
+          import asyncio, json, sys, types, hashlib, tempfile, os
+          from unittest.mock import AsyncMock
+          for name, attr in [('src.database.connection','get_db'),('src.risk.evaluation','evaluate_predictions'),('src.risk.threshold_diagnostics','threshold_diagnostics'),('src.risk.evidence_v2','assess_evidence')]:
+              sys.modules[name] = types.SimpleNamespace(**{attr:None})
+          from src.ml import independent_model as m
+          from src.risk import external_benchmark as b
+          buckets, info = asyncio.run(b._fetch_balanced_rows(250))
+          print('FETCH',info, [len(buckets[i]) for i in (0,1)])
+          rows = sorted([dict(r,source=b.SOURCE_NAME) for i in (0,1) for r in buckets[i][:250]],key=lambda r:r['source_row_idx'])
+          assert len(rows)==len({r['tx_hash'] for r in rows})==500
+          print('CORPUS',hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest())
+          m._load_external_rows = AsyncMock(return_value=rows)
+          groups=m._partition_rows(rows)
+          print('COUNTS', {k:[len(v),sum(r['label'] for r in v)] for k,v in groups.items()})
+          with tempfile.TemporaryDirectory() as d:
+              os.chdir(d)
+              meta=asyncio.run(m.train_independent_model())
+              print('RESULT',json.dumps({k:meta[k] for k in ['threshold','address_overlap_counts','test_metrics','holdout_audit']}))
+          PY

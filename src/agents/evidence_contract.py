@@ -192,6 +192,26 @@ def _validate_statement(
     support = _support_text(contract, normalized)
     support_lower = support.lower()
     statement_lower = text.lower()
+    # Numeric validation intentionally strips hex. Verify identifiers separately
+    # against this statement's citations, including their transaction roles.
+    identifiers = set(re.findall(r"0x\w+", statement_lower))
+    if identifiers - set(re.findall(r"0x\w+", support_lower)):
+        reasons.append(f"{prefix}_unsupported_identifier")
+    statement_lower = re.sub(r"\bfrom\b", "sender", statement_lower)
+    statement_lower = re.sub(r"\bto\s+(?=0x)", "recipient ", statement_lower)
+    for role, field in (("sender", "sender address"), ("recipient", "recipient address"),
+                        ("block", "block number"), ("score", "risk score")):
+        if re.search(rf"\b{role}\b", statement_lower):
+            if identifiers and role in {"sender", "recipient"}:
+                expected = set(re.findall(rf"{field} is (0x\w+)", support_lower))
+                if not identifiers <= expected:
+                    reasons.append(f"{prefix}_unsupported_{role}")
+            if role in {"block", "score"} and _numbers(text):
+                expected_values = re.findall(rf"{field} is (\d+)", support_lower)
+                values = _numbers(statement_lower.replace("out of 100", "") if role == "score" else text)
+                if not expected_values or values != set(expected_values):
+                    reasons.append(f"{prefix}_unsupported_{role}")
+
     unsupported_sensitive = [
         term for term in SENSITIVE_TERMS
         if term in statement_lower and term not in support_lower
@@ -265,6 +285,7 @@ def validate_claims_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         "grounded": not reasons,
         "reasons": reasons,
         "claim_count": len(claims),
+        "citation_sources": {item["evidence_id"]: item.get("source_ref") for item in contract.get("evidence", [])},
         "allowed_evidence_ids": sorted(allowed_ids, key=lambda item: int(item[1:])),
     }
 
@@ -282,5 +303,6 @@ def render_validated_payload(payload: dict[str, Any]) -> str:
         refs = [str(ref).strip() for ref in claim.get("evidence_ids") or []]
         if text and refs:
             rendered_claims.append(f"{text} [{', '.join(refs)}].")
-    uncertainty = str(payload.get("uncertainty") or "").strip()
+    # Free-form caveats can smuggle uncited facts into an otherwise valid response.
+    uncertainty = "These observations are not proof of wrongdoing and do not establish ownership or intent."
     return " ".join(part for part in [rendered_summary, " ".join(rendered_claims), uncertainty] if part)

@@ -18,7 +18,7 @@ def indexed_rows(transfers):
     rows = []
     for t in transfers:
         if not hasattr(t, "get"):
-            rows.append({})
+            rows.append({"block_number": None})
             continue
         try:
             block = int(t.get("block_number_hex"), 16)

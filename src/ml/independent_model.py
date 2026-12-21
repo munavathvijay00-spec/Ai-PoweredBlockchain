@@ -341,6 +341,7 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
         "promotion_blockers": [] if production_quality_pass else [
             reason for condition, reason in (
                 (benchmark_quality_pass, "benchmark_quality_gate_not_passed"),
+                (test_metrics["brier"] < test_metrics["training_prevalence_brier"], "does_not_beat_constant_forecast"),
                 (source_diversity_pass, "requires_independent_second_label_source"),
             ) if not condition
         ],

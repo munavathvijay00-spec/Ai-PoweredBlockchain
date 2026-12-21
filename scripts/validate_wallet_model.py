@@ -11,6 +11,7 @@ import re
 import sys
 from collections import Counter
 from statistics import median
+from math import sqrt
 
 from src.ml.wallet_profile import observations, prepare, profile
 
@@ -28,8 +29,21 @@ def _through_target(rows, target):
             yield row
 
 
+def _wilson(events, total):
+    """95% Wilson interval under the independent-wallet sampling assumption."""
+    if not total:
+        return None
+    z = 1.95996398454
+    rate = events / total
+    denominator = 1 + z*z/total
+    center = (rate + z*z/(2*total)) / denominator
+    half = z * sqrt(rate*(1-rate)/total + z*z/(4*total*total)) / denominator
+    return [max(0., center-half), min(1., center+half)]
+
+
 def evaluate(cases):
     seen, skipped, scored = set(), Counter(), []
+    totals = Counter()
     for case in cases:
         wallet = case["wallet"].lower()
         target = case["target_block"]
@@ -38,6 +52,7 @@ def evaluate(cases):
                 type(label) is not int or label not in (0, 1) or not case["source"].strip()):
             raise ValueError("Require unique wallets, block numbers, binary labels and sources")
         seen.add(wallet)
+        totals[label] += 1
         rows, _ = prepare(wallet, list(_through_target(case["rows"], target)))
         if not any(r["block_number"] == target for r in rows):
             skipped["missing_target"] += 1
@@ -52,6 +67,12 @@ def evaluate(cases):
         scored.append((label, result["percentile"], baseline))
     report = dict(wallets=len(seen), scored=len(scored), abstentions=dict(skipped),
                   positives=sum(x[0] for x in scored), cutoff=CUTOFF)
+    # Report exclusions separately for each class so selective abstention is visible.
+    report["coverage"] = {}
+    for label, name in enumerate(("ordinary", "unusual")):
+        n = sum(row[0] == label for row in scored)
+        report["coverage"][name] = dict(total=totals[label], scored=n, abstained=totals[label]-n,
+                                        fraction=n/totals[label] if totals[label] else None)
     if len({x[0] for x in scored}) < 2:
         return dict(report, metrics=None, reason="Both classes required among scored blocks")
     from sklearn.metrics import average_precision_score, confusion_matrix
@@ -63,6 +84,8 @@ def evaluate(cases):
         metrics[name] = dict(tp=tp, fp=fp, tn=tn, fn=fn, recall=tp/(tp+fn),
                              precision=tp/(tp+fp) if tp+fp else None,
                              f1=2*tp/(2*tp+fp+fn), false_positive_rate=fp/(fp+tn),
+                             wilson95=dict(precision=_wilson(tp, tp+fp), recall=_wilson(tp, tp+fn),
+                                           false_positive_rate=_wilson(fp, fp+tn)),
                              average_precision=float(average_precision_score(labels, ranks)))
     return dict(report, metrics=metrics)
 

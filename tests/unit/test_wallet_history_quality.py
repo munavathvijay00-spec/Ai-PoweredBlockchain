@@ -79,3 +79,20 @@ def test_future_duplicate_cannot_supersede_target():
     case = dict(wallet=WALLET, target_block=target["block_number"], label=0,
                 source="fixture", rows=[future, target])
     assert evaluate([case])["abstentions"] == {"insufficient_history": 1}
+
+
+def test_benchmark_discloses_class_coverage_and_small_sample_uncertainty():
+    from scripts.validate_wallet_model import _wilson
+    rows = [row(i) for i in range(1, 81)]
+    case = dict(wallet=WALLET, target_block=rows[-1]["block_number"], rows=rows,
+                label=1, source="fixture")
+    missing = dict(case, wallet="0x"+"3"*40, rows=[])
+    report = evaluate([case, dict(case, wallet=PEER, label=0), missing])
+    assert report["coverage"]["ordinary"]["fraction"] == 1
+    assert report["coverage"]["unusual"] == dict(total=2, scored=1, abstained=1, fraction=.5)
+    assert _wilson(0, 0) is None
+    assert _wilson(1, 1)[0] == pytest.approx(.20655, abs=.0001)
+    for result in report["metrics"].values():
+        low, high = result["wilson95"]["recall"]
+        assert low <= result["recall"] <= high
+        assert high-low > .79

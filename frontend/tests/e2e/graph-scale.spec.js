@@ -21,6 +21,11 @@ for(const count of [100,500,1000]) {
           return original.apply(this,args);
         };
       }
+      const bufferData=WebGLRenderingContext.prototype.bufferData;
+      WebGLRenderingContext.prototype.bufferData=function(target,data,usage){
+        if(usage===this.STATIC_DRAW)this.canvas.staticUploads=(this.canvas.staticUploads||0)+1;
+        return bufferData.call(this,target,data,usage);
+      };
     });
     await page.route('**/api/**',route=>{
       const url=route.request().url();
@@ -53,6 +58,15 @@ for(const count of [100,500,1000]) {
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width+1);
     if(count===1000&&stats.renderer==='clear'){
+      await page.mouse.move(0,0);
+      await expect.poll(frames,{timeout:20000}).toBeGreaterThan(45);
+      const before=await canvas.evaluate(el=>({frames:el.frames,uploads:el.staticUploads}));
+      await expect.poll(frames).toBeGreaterThan(before.frames+5);
+      expect(await canvas.evaluate(el=>el.staticUploads)).toBe(before.uploads);
+      console.log('Graph steady state', testInfo.project.name, JSON.stringify(await canvas.evaluate(el=>{
+        const times=el.times.slice(-10);
+        return {fps:Math.round(9000/(times[9]-times[0])),pixels:el.width*el.height,staticUploads:el.staticUploads};
+      })));
       const supported=await canvas.evaluate(el=>{
         const gl=el.getContext('webgl');
         const ext=gl.getExtension('WEBGL_lose_context');

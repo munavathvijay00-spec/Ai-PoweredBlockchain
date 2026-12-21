@@ -52,8 +52,18 @@ const norm = value => String(value || '').toLowerCase();
 const short = value => value ? value.slice(0,8)+'…'+value.slice(-5) : '—';
 
 const clamp = (n,a,b) => Math.max(a,Math.min(b,n));
-function shader(gl,type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
-function program(gl,vertex,fragment){const p=gl.createProgram();gl.attachShader(p,shader(gl,gl.VERTEX_SHADER,vertex));gl.attachShader(p,shader(gl,gl.FRAGMENT_SHADER,fragment));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));return p;}
+function shader(gl,type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const message=gl.getShaderInfoLog(s);gl.deleteShader(s);throw Error(message);}return s;}
+function program(gl,vertex,fragment){
+  const p=gl.createProgram();
+  let vs,fs;
+  try{
+    vs=shader(gl,gl.VERTEX_SHADER,vertex);fs=shader(gl,gl.FRAGMENT_SHADER,fragment);
+    gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+    return p;
+  }catch(error){gl.deleteProgram(p);throw error;}
+  finally{if(vs)gl.deleteShader(vs);if(fs)gl.deleteShader(fs);}
+}
 // Address order makes the palette independent of transaction order and selection.
 function walletPalette(addresses) {
   const palette = new Map();
@@ -95,8 +105,9 @@ function createRenderer(gl){
     pointXY:gl.getAttribLocation(points,'xy'),pointColor:gl.getAttribLocation(points,'color'),
     pointSize:gl.getAttribLocation(points,'size')};
 }
+const EMPTY_LIST=Object.freeze([]),EMPTY_CONTEXT=Object.freeze({});
 const headerClass='min-w-0 max-w-full rounded-xl border border-slate-700 bg-[#0b1525] px-3 py-2 text-xs text-slate-200';
-export default function ScalableBubbleInvestigationGraph({transactions=[],rootAddress='',nodeContext={},expandedAddresses=[],onExpandAddress,expandingAddress='',ai=null,sample=false}) {
+export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIST,rootAddress='',nodeContext=EMPTY_CONTEXT,expandedAddresses=EMPTY_LIST,onExpandAddress,expandingAddress='',ai=null,sample=false}) {
  const canvasRef=useRef(null),camera=useRef({yaw:.1,pitch:-.12,zoom:1}),pointer=useRef(null),projected=useRef([]),lastFrame=useRef(0),labelRefs=useRef(new Map()),zoomTarget=useRef(null);
  const [contextVersion,restoreContext]=useState(0);
  const animationTime=useRef(0);
@@ -199,8 +210,15 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      gl.drawArrays(gl.LINES,0,count);
    };
    const palette=walletPalette(addresses);
-   const degree=new Map();
-   for(const e of scoped)for(const a of [e.from,e.to])degree.set(a,(degree.get(a)||0)+1);
+   const degree=new Map(),activityByWallet=new Map();
+   const record=(id,edge,incoming)=>{
+     degree.set(id,(degree.get(id)||0)+1);
+     let entry=activityByWallet.get(id);
+     if(!entry){entry={incoming:0,outgoing:0,history:[]};activityByWallet.set(id,entry);}
+     entry[incoming?'incoming':'outgoing']++;
+     if(entry.history.at(-1)!==edge){entry.history.push(edge);if(entry.history.length>16)entry.history.shift();}
+   };
+   for(const edge of scoped){record(edge.from,edge,false);record(edge.to,edge,true);}
    const index=new Map(addresses.map((a,i)=>[a,i]));
    // Reuse typed staging memory for dynamic uploads instead of allocating it per frame.
    let staging=new Float32Array(4096);
@@ -209,7 +227,14 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      staging.set(data);
      gl.bufferData(gl.ARRAY_BUFFER,staging.subarray(0,data.length),gl.DYNAMIC_DRAW);
    };
-   const edgesToDraw=scoped.slice(0,12000);
+   const edgesToDraw=scoped.slice(0,12000).map(edge=>({
+     edge,from:index.get(edge.from),to:index.get(edge.to),
+     color:highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20]
+   }));
+   let geometryKey='',pts=[],particleEdges=[];
+   let quality=1,slowFrames=0,fastFrames=0;
+   let previousDraw=0;
+   const pointSize=gl?gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]:Infinity;
    // Depth order changes on orbit, but not on pan, zoom or particle motion.
    let order,previousYaw,previousPitch;
    let stopped=false,raf=null,inView=true;
@@ -232,7 +257,17 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const dt=Math.min(elapsed,50);
      if(motion)animationTime.current+=dt;
      const timestamp=animationTime.current;
-     const dpr=Math.min(window.devicePixelRatio||1,canvas.clientWidth<540&&addresses.length>750?1.25:addresses.length>500?1.5:2);
+     const baseDpr=Math.min(window.devicePixelRatio||1,canvas.clientWidth<540&&addresses.length>750?1.25:addresses.length>500?1.5:2);
+     // Hysteresis avoids quality oscillation on an isolated long frame or tab wake.
+     const gap=previousDraw?now-previousDraw:0;previousDraw=now;
+     if(motion&&gap>0&&gap<250){
+       const budget=addresses.length>300?34:17;
+       slowFrames=gap>budget*1.6?slowFrames+1:Math.max(0,slowFrames-1);
+       fastFrames=gap<budget*1.25?fastFrames+1:0;
+       if(slowFrames>=8){quality=Math.max(.6,quality*.85);slowFrames=0;fastFrames=0;}
+       if(fastFrames>=90){quality=Math.min(1,quality+.1);fastFrames=0;slowFrames=0;}
+     }else{slowFrames=0;fastFrames=0;}
+     const dpr=Math.max(.75,baseDpr*quality);
      const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
      const pw=Math.floor(w*dpr),ph=Math.floor(h*dpr);
      if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
@@ -242,38 +277,45 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        const delta=zoomTarget.current-cam.zoom;
        cam.zoom=motion&&Math.abs(delta)>.0001?cam.zoom+delta*(1-Math.pow(.84,dt/33)):zoomTarget.current;
      }
+     const shift=pan.current;
+     const keyBefore=[w,h,cam.yaw,cam.pitch,cam.zoom,shift.x,shift.y].join('|');
+     const targetBefore=pts[index.get(selected)];
+     const panning=targetBefore&&selectedVisible?Math.abs(targetBefore.x-w/2)>.05||Math.abs(targetBefore.y-h/2)>.05:Math.abs(shift.x)>.05||Math.abs(shift.y)>.05;
+     if(keyBefore!==geometryKey||panning){
      const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw),cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch);
-     const pts=addresses.map((id,i)=>{
+     pts=addresses.map((id,i)=>{
        const x=layout.positions[i*3],y=layout.positions[i*3+1],z=layout.positions[i*3+2],rx=x*cy+z*sy,rz=-x*sy+z*cy,ry=y*cp-rz*sp,pz=y*sp+rz*cp,scale=950/Math.max(400,950-pz);
        return {id,x:w/2+rx*scale*cam.zoom,y:h/2+ry*scale*cam.zoom,scale,depth:pz};
      });
      const target=pts[index.get(selected)];
-     const shift=pan.current;
      const approach=(v,to)=>motion&&Math.abs(to-v)>.05?v+(to-v)*(1-Math.pow(.87,dt/33)):to;
      shift.x=approach(shift.x,target&&selectedVisible?w/2-target.x:0);
      shift.y=approach(shift.y,target&&selectedVisible?h/2-target.y:0);
-     for(const p of pts){p.x+=shift.x;p.y+=shift.y}
+     for(const p of pts){
+       p.x+=shift.x;p.y+=shift.y;
+       const activity=degree.get(p.id)||0;
+       const liveEth=p.id===selected&&balance&&!balance.unavailable?Number(balance.balance_eth??balance.eth??0):0;
+       p.size=clamp((6+Math.log2(activity+1)*1.8+(p.id===root?5:0)+(p.id===selected?4:0)+(liveEth>0?Math.min(4,Math.log10(1+liveEth)):0))*p.scale*cam.zoom,6,38);
+       p.hitRadius=p.size/2;
+     }
+     geometryKey=[w,h,cam.yaw,cam.pitch,cam.zoom,shift.x,shift.y].join('|');
+     }
+     projected.current=pts;
      const mouse=hoverPointer.current;
      let hovered=null;
      if(mouse)for(const point of projected.current){
        if(visibleSet.has(point.id)&&Math.hypot(mouse.x-point.x,mouse.y-point.y)<=Math.max(9,point.hitRadius||10)&&(!hovered||point.depth>hovered.depth))hovered=point;
      }
-     projected.current=pts;
      const focusId=hovered?.id||(selectedVisible?selected:null);
      const card=preview.current;
      if(card){
        card.hidden=!hovered;
        if(hovered){
-         let incoming=0,outgoing=0;
-         for(const edge of scoped){
-           if(edge.from===hovered.id)outgoing++;
-           if(edge.to===hovered.id)incoming++;
-         }
+         const {incoming=0,outgoing=0,history=[]}=activityByWallet.get(hovered.id)||{};
          const meta=nodeContext[hovered.id];
          const label=meta?.entityLabels?.[0];
          const identity=typeof label==='string'?label:label?.name||label?.label;
-         const history=scoped.filter(e=>e.from===hovered.id||e.to===hovered.id).slice(-16);
-         const spark=history.map(e=>e.to===hovered.id?'▇':'▃').join('');
+          const spark=history.map(e=>e.to===hovered.id?'▇':'▃').join('');
          const summary=(identity?identity+'\n':'')+hovered.id+'\n\nIncoming  '+incoming+'     Outgoing  '+outgoing+'\n'+(meta?.maxRisk!=null?'Review score '+meta.maxRisk+' · ':'')+(hovered.id===selected&&balance&&!balance.unavailable?String(balance.balance_eth??balance.eth??'—')+' ETH':'Select for details')+'\n'+spark+'  IN ▇ OUT ▃';
          if(card.textContent!==summary){
            card.textContent=summary;
@@ -286,7 +328,6 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      // Transfer geometry stays fixed while particles and selection rings animate.
      const key=[w,h,cam.yaw,cam.pitch,cam.zoom,shift.x,shift.y,focusId].join('|');
      const rebuild=key!==edgeKey;
-     if(rebuild)edgeLines.length=0;
      const lines=[];
      const particles=[];
      // Background points live outside the projected wallet list and cannot be selected.
@@ -297,27 +338,35 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const tick=timestamp*0.00016;
      const dense=w<540&&scoped.length>750;
      const segments=curveSegments(scoped.length,w);
-     for(const edge of edgesToDraw){
-       const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];
-       if(!a||!b)continue;
-
-       const active=highlight.size?highlight.has(edge.id):focusId&&(edge.from===focusId||edge.to===focusId);
-       const opacity=highlight.size?(active?1:.04):focusId?(active?.8:.045):.19;
-       const col=highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20];
-       if(rebuild){
+     if(rebuild){
+       edgeLines.length=0;
+       const eligible=[];
+       for(const entry of edgesToDraw){
+         const {edge,from,to,color}=entry;
+         const a=pts[from],b=pts[to];
+         if(!a||!b)continue;
+         const active=highlight.size?highlight.has(edge.id):focusId&&(edge.from===focusId||edge.to===focusId);
+         const opacity=highlight.size?(active?1:.04):focusId?(active?.8:.045):.19;
          let start=a;
          for(let segment=1;segment<=segments;segment++){
            const end=curvePoint(a,b,segment/segments,segments>1);
-           edgeLines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
+           edgeLines.push(start.x/w*2-1,1-start.y/h*2,...color,opacity,end.x/w*2-1,1-end.y/h*2,...color,opacity);
            start=end;
          }
+         if(highlight.size?active:!focusId||active)eligible.push({...entry,a,b,active,seed:(from*31+to*17)%101});
        }
-       if(motion&&particles.length<(dense?840:1560)*6&&(highlight.size?active:!focusId||active)){
-         // Particle position travels FROM sender TO recipient. It is an animated
-         // direction indicator for recorded edges, not a live transaction event.
-         const seed=(index.get(edge.from)*31+index.get(edge.to)*17)%101;
+       // Sample uniformly across eligible transfers, preserving every line and
+       // the selected path. Only decorative particle density is bounded.
+       const limit=dense?390:375;
+       particleEdges=eligible.length<=limit?eligible:Array.from({length:limit},(_,i)=>eligible[Math.floor(i*eligible.length/limit)]);
+     }
+     if(motion){
+       const limit=Math.max(1,Math.floor(particleEdges.length*quality));
+       for(let i=0;i<limit;i++){
+         const {a,b,active,color:col,seed}=particleEdges[Math.floor(i*particleEdges.length/limit)];
+         if(particles.length>=(dense?840:1560)*6)break;
          const t=highlight.size?(tick*2)%1:(tick+seed/101)%1;
-         for(let tail=dense&&!active?1:3;tail>=0;tail--){
+         for(let tail=dense&&!active?1:quality<.85?1:3;tail>=0;tail--){
            if(t<tail*.012)continue;
            const position=curvePoint(a,b,t-tail*.012,segments>1);
            const intensity=1-tail*.21;
@@ -349,11 +398,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        if(!visibleSet.has(id))continue;
        const {color,phase}=palette.get(id);
        const pulse=motion?Math.sin(timestamp*.0021+phase):0;
-       const activity=degree.get(id)||0;
-       const liveEth=id===selected&&balance&&!balance.unavailable?Number(balance.balance_eth??balance.eth??0):0;
-       const size=clamp((6+Math.log2(activity+1)*1.8+(id===root?5:0)+(id===selected?4:0)+(liveEth>0?Math.min(4,Math.log10(1+liveEth)):0))*p.scale*cam.zoom,6,38)*dpr;
-       p.hitRadius=size/(2*dpr);
-       values.push(p.x/w*2-1,1-p.y/h*2,size*(id===hovered?.id?2.65:2.14)*(1+.105*pulse),...color);
+       values.push(p.x/w*2-1,1-p.y/h*2,Math.min(pointSize,p.size*dpr*(id===hovered?.id?2.65:2.14)*(1+.105*pulse)),...color);
        // Keep identity color inside each ring, including on selection.
        if(id===selected||id===root||id===hovered?.id||nodeContext[id]?.entityLabels?.length){
          const ring=id===selected?[1,.72,.28]:id===root?[.4,.91,1]:id===hovered?.id?[1,1,1]:[.26,1,.67];
@@ -380,13 +425,13 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const placed=[];
      for(const [id,element] of labelRefs.current){
        const point=pts[index.get(id)];
-       element.style.display='none';
-       if(!point||!visibleSet.has(id)||id===hovered?.id)continue;
+       if(!point||!visibleSet.has(id)||id===hovered?.id){if(element.style.display!=='none')element.style.display='none';continue;}
        const x=clamp(point.x,84,w-84),y=point.y+point.hitRadius+5;
-       if(point.x<0||point.x>w||y<52||y>h-64||placed.some(box=>Math.abs(box.x-x)<164&&Math.abs(box.y-y)<26))continue;
+       if(point.x<0||point.x>w||y<52||y>h-64||placed.some(box=>Math.abs(box.x-x)<164&&Math.abs(box.y-y)<26)){if(element.style.display!=='none')element.style.display='none';continue;}
        placed.push({x,y});
-       element.style.display='block';
-       element.style.transform='translate3d('+x+'px,'+y+'px,0) translateX(-50%)';
+       if(element.style.display!=='block')element.style.display='block';
+       const transform='translate3d('+x+'px,'+y+'px,0) translateX(-50%)';
+       if(element.style.transform!==transform)element.style.transform=transform;
      }
      // Reuse the same projected vertices, depth order and hit areas on software-only browsers.
      if(ctx){

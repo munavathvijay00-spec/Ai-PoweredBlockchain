@@ -48,6 +48,18 @@ jobs:
           print('COUNTS', {k:[len(v),sum(r['label'] for r in v)] for k,v in groups.items()})
           for k,v in groups.items():
               print("GAS",k,[[sum(r["gas"]==21000 for r in v if r["label"]==i),sum(r["label"]==i for r in v)] for i in [0,1]])
+          import numpy as np
+          from sklearn.tree import DecisionTreeClassifier
+          from sklearn.metrics import roc_auc_score
+          for k,v in groups.items():
+              print('DATES', k, [(min(ts),max(ts)) for i in (0,1) for ts in [[str(r['block_timestamp_text'])[:10] for r in v if r['label']==i]]])
+          def xy(k):
+              return np.asarray([m._vector(r) for r in groups[k]]), np.array([r['label'] for r in groups[k]])
+          x,y=xy('train')
+          z,t=xy('test')
+          for j,name in enumerate(m.FEATURE_COLUMNS):
+              tree=DecisionTreeClassifier(max_depth=1,random_state=42).fit(x[:,[j]],y)
+              print('STUMP',name,tree.tree_.threshold[0],roc_auc_score(t,tree.predict_proba(z[:,[j]])[:,1]))
           with tempfile.TemporaryDirectory() as d:
               os.chdir(d)
               meta=asyncio.run(m.train_independent_model())

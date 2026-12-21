@@ -10,11 +10,55 @@ const transfers=[[0,1],[0,2],[3,0],[0,4],[1,5],[1,6],[1,7],[1,8],[1,9],[2,10],[5
   block_number:1000+i,timestamp:1700000000+i*12,risk_score:i===11?43:0
 }));
 
-export function StudioNav({setWorkspace}){
+const scenes=[
+  ['Overview','.cs-page-intro'],
+  ['Network status','.orbit-pulse'],
+  ['Activity','.cs-wave'],
+  ['Transactions','#transactions-heading'],
+  ['Wallet lookup','.cs-search-panel'],
+  ['Sources','.trace-progress'],
+  ['Wallet evidence','.wi-panel'],
+  ['Transfer graph','.orbit-stage'],
+  ['Investigation brief','#brief-title']
+];
+
+function Guide({workspace}){
+  const [current,setCurrent]=useState(0);
+  const [available,setAvailable]=useState([]);
+  useEffect(()=>{
+    const root=document.getElementById('cs-workspace');
+    if(!root)return;
+    const refresh=()=>{
+      const ids=scenes.flatMap(([,selector],i)=>root.querySelector(selector)?[i]:[]);
+      setAvailable(old=>old.join()===ids.join()?old:ids);
+    };
+    refresh();
+    const watcher=new MutationObserver(refresh);
+    watcher.observe(root,{childList:true,subtree:true});
+    return ()=>watcher.disconnect();
+  },[workspace]);
+  const active=available.includes(current)?current:0;
+  const index=available.indexOf(active);
+  useEffect(()=>{
+    const el=document.querySelector('#cs-workspace '+scenes[active][1]);
+    if(!el)return;
+    el.classList.add('scene-focus');
+    const frame=requestAnimationFrame(()=>el.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}));
+    return ()=>{cancelAnimationFrame(frame);el.classList.remove('scene-focus')};
+  },[active,workspace]);
+  return <nav aria-label="Presentation guide" className="trace-guide">
+    <button disabled={index<=0} onClick={()=>setCurrent(available[index-1])} aria-label="Previous scene">←</button>
+    <span aria-live="polite">{index+1} / {available.length}　{scenes[active][0]}</span>
+    <button disabled={index<0||index>=available.length-1} onClick={()=>setCurrent(available[index+1])} aria-label="Next scene">→</button>
+  </nav>
+}
+
+export function StudioNav({workspace,setWorkspace}){
   const [demo,setDemo]=useState(false),[compact,setCompact]=useState(false),[present,setPresent]=useState(false);
   const dialog=useRef(null);
   useEffect(()=>{
     const key=e=>{
+      if(e.key==='Escape'&&!dialog.current?.open&&!document.querySelector('.cs-demo,.cs-wide'))setPresent(false);
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
         e.preventDefault();
         if(!dialog.current.open)dialog.current.showModal();else dialog.current.close();
@@ -37,6 +81,12 @@ export function StudioNav({setWorkspace}){
       <button className="cs-collapse" onClick={()=>{setPresent(false);setCompact(!compact)}}>{compact?'Show sidebar':'Hide sidebar'}</button>
       <button className="cs-present" onClick={()=>setPresent(!present)}>{present?'Exit presentation':'Present'}</button>
     </div>
+    {present&&!demo&&createPortal(<Guide key={workspace} workspace={workspace}/>,document.body)}
+    {compact&&!present&&createPortal(<nav className="trace-dock" aria-label="Compact workspace">
+      {['monitor','investigate'].map((id,i)=><button key={id} aria-current={workspace===id?'page':undefined} onClick={()=>setWorkspace(id)}>
+        <span aria-hidden="true">{i?'◎':'∿'}</span>{i?'Investigate':'Monitor'}
+      </button>)}
+    </nav>,document.body)}
     <dialog className="cs-commands" ref={dialog} aria-label="Workspace commands">
       <div className="cs-tools"><b>Commands · Ctrl / ⌘ K</b><button onClick={()=>dialog.current.close()}>Close</button></div>
       {actions.map(([title,action])=><button key={title} onClick={()=>{dialog.current.close();action()}}>{title}</button>)}

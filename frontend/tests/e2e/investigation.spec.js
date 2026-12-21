@@ -131,6 +131,10 @@ test('wallet lookup distinguishes transaction hashes and scopes review steps to 
   await submit.click();
   const panel=page.getByRole('region',{name:'Wallet intelligence',exact:true});
   await expect(panel).toContainText(check);
+  const progress=page.getByRole('region',{name:'Investigation requests'});
+  await expect(progress).toContainText('4 / 4 requests finished');
+  await expect(progress.locator('[data-state="Unavailable"]')).toHaveCount(3);
+  await expect(progress.locator('[data-state="Received"]')).toContainText('Wallet analysis');
   expect((await panel.innerText()).split(fact)).toHaveLength(2);
   await panel.getByLabel('Inspect finding').selectOption('F2');
   await expect(panel).toContainText('Rules only');

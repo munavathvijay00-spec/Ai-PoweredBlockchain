@@ -16,6 +16,10 @@ export default function TransactionBrowserControls({
     return () => window.removeEventListener('chainscope-clear-filters', reset);
   }, [onReset]);
 
+  const applied = [
+    ['Search',search,setSearch],['Min risk',minRisk,setMinRisk],['Max risk',maxRisk,setMaxRisk],
+    ['Min ETH',minValue,setMinValue],['Max ETH',maxValue,setMaxValue]
+  ].filter(([,value])=>value!=null && String(value).trim()!=='');
   const activeAdvanced = [minRisk, maxRisk, minValue, maxValue].filter(value => value !== '').length;
   return <section className="platform-card cs-filter-panel p-5" aria-label="Analyst filters sorting export and pagination">
     <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -32,6 +36,12 @@ export default function TransactionBrowserControls({
       <label className="text-xs font-medium text-slate-200">Search hash or address<input aria-label="Search transaction hash or address" value={search} onChange={event => setSearch(event.target.value)} placeholder="0x..." className={`mt-1 w-full ${field}`} /></label>
       <label className="text-xs font-medium text-slate-200">Order evidence<select aria-label="Sort review clusters" value={sort} onChange={event => setSort(event.target.value)} className={`mt-1 w-full ${field}`}><option value="risk_desc">Highest risk first</option><option value="risk_asc">Lowest risk first</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="value_desc">Highest value</option><option value="value_asc">Lowest value</option></select></label>
     </div>
+    {applied.length>0&&<div className="trace-filters" role="group" aria-label="Active filters">
+      {applied.map(([label,value,update])=><button type="button" key={label} title={String(value)}
+        aria-label={'Remove '+label+' filter'} onClick={()=>update('')}>
+        {label} <strong>{String(value).length>22?String(value).slice(0,10)+'…'+String(value).slice(-7):value}</strong> ×
+      </button>)}
+    </div>}
     <button type="button" aria-expanded={advancedOpen} aria-controls="cs-advanced-filters" onClick={() => setAdvancedOpen(value => !value)} className="cs-advanced-toggle">{advancedOpen ? '− Hide' : '+ Show'} precise filters {activeAdvanced ? `· ${activeAdvanced} active` : ''}</button>
     <div id="cs-advanced-filters" className={`cs-advanced-fields gap-3 md:grid-cols-2 ${advancedOpen ? 'grid' : 'hidden'}`}>
       <div className="grid grid-cols-2 gap-2">

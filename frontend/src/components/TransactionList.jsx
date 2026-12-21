@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { bestAddressLabel } from '../utils/knownContracts';
 
 function formatEth(tx) {
@@ -65,12 +65,21 @@ function AddressCell({ address, matches = [] }) {
   return <div className="min-w-0"><div className="font-mono text-xs text-slate-300" title={address}>{shortAddress(address)}</div>{address && <a href={`https://etherscan.io/address/${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer" className="text-[10px] text-sky-400 underline-offset-2 hover:underline" aria-label={`Inspect ${address} on Etherscan`}>Explorer ↗</a>}{label && <div className="mt-1 max-w-[180px] truncate text-xs font-medium text-sky-300" title={`${label.label} · ${label.type}`}>{label.label} · {label.type}</div>}</div>;
 }
 
+function TransferContext({tx}){
+  return <div className="trace-context">
+    <div><small>Block {tx.block_number??'—'}</small><strong>{tx.hash}</strong></div>
+    <div><small>From</small><strong>{tx.from_address||'Unavailable'}</strong></div>
+    <div><small>To</small><strong>{tx.to_address||'Unavailable'}</strong></div>
+    <a href={'https://etherscan.io/tx/'+encodeURIComponent(tx.hash)} target="_blank" rel="noopener noreferrer">Verify on Etherscan ↗</a>
+  </div>
+}
+
 function SortHeader({ label, field, sort, onSort, className = '' }) {
   const desc = `${field}_desc`;
   const asc = `${field}_asc`;
   const active = sort === desc || sort === asc;
   const next = sort === desc ? asc : desc;
-  return <th scope="col" className={`px-4 py-3 ${className}`}><button type="button" onClick={() => onSort(next)} className="inline-flex min-h-11 items-center gap-1 hover:text-sky-300">{label}<span aria-hidden="true">{active ? (sort === desc ? '↓' : '↑') : '↕'}</span></button></th>;
+  return <th scope="col" aria-sort={active?(sort===desc?'descending':'ascending'):undefined} className={`px-4 py-3 ${className}`}><button type="button" onClick={() => onSort(next)} className="inline-flex min-h-11 items-center gap-1 hover:text-sky-300">{label}<span aria-hidden="true">{active ? (sort === desc ? '↓' : '↑') : '↕'}</span></button></th>;
 }
 
 export default function TransactionList({ transactions = [], onSelect, totalMatches = 0, loading = false, error = null, onRetry, offset = 0, sort = 'risk_desc', onSort = () => {}, freshness = 'unknown' }) {
@@ -107,12 +116,11 @@ export default function TransactionList({ transactions = [], onSelect, totalMatc
               const risk = riskMeta(score);
               const amount = formatEth(tx);
               const reason = factorReason(tx);
-              return <tr key={tx.hash} className="cs-ledger-row">
+              return <Fragment key={tx.hash}><tr data-expanded={expandedRow===tx.hash} className="cs-ledger-row">
                 <td className="cs-transaction-time" title={timeLabel(tx.timestamp)}>{timeLabel(tx.timestamp)}</td>
                 <td className="cs-transaction-hash" title={tx.hash}>
                   <span className="font-mono text-xs">{shortHash(tx.hash)}</span>
                   <button type="button" className="cs-transaction-link text-left" aria-expanded={expandedRow === tx.hash} onClick={() => setExpandedRow(expandedRow === tx.hash ? null : tx.hash)}>{expandedRow === tx.hash ? 'Hide context −' : 'Show context +'}</button>
-                  {expandedRow === tx.hash && <div className="cs-inline-evidence"><p>Block {tx.block_number ?? '—'} · {tx.hash}</p><a href={`https://etherscan.io/tx/${encodeURIComponent(tx.hash)}`} target="_blank" rel="noopener noreferrer" aria-label={`Inspect transaction ${tx.hash} on Etherscan`}>Verify on Etherscan ↗</a></div>}
                 </td>
                 <td className="cs-transaction-path">
                   <div className="cs-path-pair">
@@ -130,7 +138,7 @@ export default function TransactionList({ transactions = [], onSelect, totalMatc
                   {openScore === tx.hash && <div className="cs-factor-popout text-xs text-slate-300">{Array.isArray(tx.risk_factors) && tx.risk_factors.length ? tx.risk_factors.map((factor, i) => <div key={i}>+{Number(factor.points) || 0}: {factor.reason || factor.factor || 'Recorded signal'}</div>) : 'No recorded score factors'}<p className="mt-2">Review score {score}/100 — not a fraud probability.</p></div>}
                 </td>
                 <td className="cs-transaction-action"><button type="button" onClick={() => onSelect(tx)} className="workspace-chip cs-details-button">View details <span aria-hidden="true">↗</span></button></td>
-              </tr>;
+              </tr>{expandedRow===tx.hash&&<tr className="trace-context-row"><td colSpan={6}><TransferContext tx={tx}/></td></tr>}</Fragment>;
             })}
           </tbody>
         </table>
@@ -140,7 +148,7 @@ export default function TransactionList({ transactions = [], onSelect, totalMatc
         const score = Number(tx.risk_score) || 0;
         const risk = riskMeta(score);
         const amount = formatEth(tx);
-        return <article key={tx.hash} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-all font-mono text-sm text-slate-200">{shortHash(tx.hash)}</p><p className="mt-1 text-xs text-slate-300">{timeLabel(tx.timestamp)}</p></div><span className={`shrink-0 rounded border px-2 py-1 text-xs ${risk.cls}`}>{risk.label}{score ? ` · ${score}` : ''}</span></div><div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2 text-sm"><span className="text-slate-300">From</span><AddressCell address={tx.from_address} matches={tx.entity_context?.sender} /><span className="text-slate-300">To</span><AddressCell address={tx.to_address} matches={tx.entity_context?.recipient} /><span className="text-slate-300">Value</span><span className="text-white">{amount.text}</span></div><button type="button" onClick={() => onSelect(tx)} className="workspace-chip w-full">View details</button></article>;
+        return <article key={tx.hash} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-all font-mono text-sm text-slate-200">{shortHash(tx.hash)}</p><p className="mt-1 text-xs text-slate-300">{timeLabel(tx.timestamp)}</p></div><span className={`shrink-0 rounded border px-2 py-1 text-xs ${risk.cls}`}>{risk.label}{score ? ` · ${score}` : ''}</span></div><div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2 text-sm"><span className="text-slate-300">From</span><AddressCell address={tx.from_address} matches={tx.entity_context?.sender} /><span className="text-slate-300">To</span><AddressCell address={tx.to_address} matches={tx.entity_context?.recipient} /><span className="text-slate-300">Value</span><span className="text-white">{amount.text}</span></div><details className="trace-mobile-context"><summary>Transfer context</summary><TransferContext tx={tx}/></details><button type="button" onClick={() => onSelect(tx)} className="workspace-chip w-full">View details</button></article>;
       })}</div>
     </>}
   </section>;

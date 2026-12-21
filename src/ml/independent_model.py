@@ -171,7 +171,35 @@ def _address_overlap(groups: Dict[str, list[Dict[str, Any]]]) -> Dict[str, int]:
     }
 
 
-def _metrics(y_true: np.ndarray, probability: np.ndarray, threshold: float) -> Dict[str, float]:
+def holdout_audit(y_true: np.ndarray, raw: np.ndarray, calibrated: np.ndarray, threshold: float) -> dict:
+    """Measure the fixed validation cutoff without tuning on test outcomes."""
+    flagged = calibrated >= threshold
+    negatives = y_true == 0
+    fp = int(np.sum(flagged & negatives))
+    fn = int(np.sum(~flagged & ~negatives))
+    bins = []
+    error = 0.0
+    indices = np.minimum((calibrated * 10).astype(int), 9)
+    for index in range(10):
+        mask = indices == index
+        count = int(mask.sum())
+        if count:
+            mean = float(calibrated[mask].mean())
+            observed = float(y_true[mask].mean())
+            error += count * abs(mean - observed)
+            bins.append({"decile": index, "count": count, "mean_score": mean, "observed_rate": observed})
+    return {
+        "source": "shadow_ml", "threshold": threshold, "samples": len(y_true),
+        "false_positives": fp, "false_negatives": fn,
+        "false_positive_rate": fp / int(negatives.sum()) if negatives.any() else None,
+        "false_negative_rate": fn / int((~negatives).sum()) if (~negatives).any() else None,
+        "raw_brier": float(np.mean((raw - y_true) ** 2)),
+        "calibrated_brier": float(np.mean((calibrated - y_true) ** 2)),
+        "expected_calibration_error": error / len(y_true), "bins": bins,
+    }
+
+
+def _metrics(y_true: np.ndarray, probability: np.ndarray, threshold: float) -> Dict[str, Any]:
     pred = (probability >= threshold).astype(int)
     result = {
         "precision": float(precision_score(y_true, pred, zero_division=0)),
@@ -316,6 +344,7 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
         "threshold": threshold,
         "validation_metrics": val_metrics,
         "test_metrics": test_metrics,
+        "holdout_audit": holdout_audit(y_test, test_raw, test_prob, threshold),
         "sample_tier": sample_tier,
         "benchmark_quality_gate_passed": benchmark_quality_pass,
         "source_diversity_gate_passed": source_diversity_pass,

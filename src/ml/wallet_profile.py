@@ -93,7 +93,9 @@ def _training_count(size):
     return size - 1 - min(100, max(20, (size - 1) // 3))
 
 
-@lru_cache(maxsize=12)
+# Match the 32-entry indexed sample cache. Keys contain only numeric block
+# vectors (at most 601 per entry), never wallet identifiers or raw evidence.
+@lru_cache(maxsize=32)
 def _rank(vectors):
     import numpy as np
     from sklearn.ensemble import IsolationForest

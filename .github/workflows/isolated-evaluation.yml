@@ -63,11 +63,12 @@ jobs:
               return [r[k] or r["tx_hash"] for k in ("from_address", "to_address")]
           
           for r in rows:
+              if not r["label"]: continue
               a, c = endpoints(r)
               parent[root(a)] = root(c)
           components = defaultdict(list)
           for r in rows:
-              components[root(endpoints(r)[0])].append(r)
+              if r["label"]: components[root(endpoints(r)[0])].append(r)
           
           # Allocate intact components to minimize relative class-count errors.
           fractions = np.array([.65, .10, .10, .15])
@@ -81,6 +82,20 @@ jobs:
               counts[i] += n
               parts[i].extend(group)
           
+          print("COUNTS positive clusters",sorted(map(len,components.values()),reverse=True)[:12])
+          # Assign unclaimed wallets consistently and purge cross-partition edges.
+          assigned={x:i for i,part in enumerate(parts) for r in part for x in endpoints(r)}
+          rng=np.random.default_rng(42)
+          negative=[r for r in rows if not r["label"]]
+          rng.shuffle(negative)
+          for r in negative:
+              a,c=endpoints(r)
+              if a in assigned and c in assigned and assigned[a]!=assigned[c]: continue
+              i=assigned.get(a,assigned.get(c))
+              if i is None: i=int(np.argmax(target[:,0]-counts[:,0]))
+              assigned[a]=assigned[c]=i
+              parts[i].append(r)
+              counts[i,0]+=1
           print("COUNTS", counts.tolist(), "largest", max(map(len,components.values())))
           addresses = [{x for r in part for x in endpoints(r)} for part in parts]
           assert sum(map(len,addresses)) == len(set.union(*addresses))

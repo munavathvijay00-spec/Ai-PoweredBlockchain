@@ -119,7 +119,7 @@ export default function App({ embedded = false }) {
       busy = false;
     }
     loadSystem();
-    const interval = setInterval(loadSystem, 15000);
+    const interval = setInterval(loadSystem, 60000);
     const onVisible = () => { if (document.visibilityState === 'visible') loadSystem(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { active = false; clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); };
@@ -131,7 +131,7 @@ export default function App({ embedded = false }) {
     const refresh = () => {
       if (document.visibilityState === 'visible' && !reviewPaused) setBrowserRefresh(value => value + 1);
     };
-    const interval = setInterval(refresh, 15000);
+    const interval = setInterval(refresh, 60000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       clearInterval(interval);

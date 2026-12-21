@@ -52,3 +52,12 @@ def test_external_feature_builder_supports_live_and_dataset_shapes():
         "timestamp": "2026-10-14T09:30:00+00:00",
     }
     assert build_features(external) == build_features(live)
+
+
+def test_calibration_and_false_positive_reporting():
+    import numpy as np
+    from src.ml.independent_model import _metrics
+    result = _metrics(np.array([0, 0, 1, 1]), np.array([0., .8, .9, 1.]), .5)
+    assert result["false_positives"] == 1
+    assert result["false_positive_rate"] == .5
+    assert abs(result["expected_calibration_error_10_bins"] - .225) < 1e-9

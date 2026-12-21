@@ -165,3 +165,17 @@ def test_fenced_json_is_parsed_and_rendered_after_validation():
     assert "[E6]" in rendered
     assert "[E7]" in rendered
     assert "not proof of wrongdoing" in rendered
+
+
+def test_untrusted_identifiers_links_and_uncited_values_are_rejected():
+    for text, uncertainty in [
+        ("Recipient is 0x" + "a" * 40, "Uncertain."),
+        ("See https://example.org", "Uncertain."),
+        ("Rapid onward transfer observed", "The wallet holds 82 ETH."),
+    ]:
+        report = validate_claims_payload({
+            "summary": _summary(),
+            "claims": [{"text": text, "evidence_ids": ["E7"]}],
+            "uncertainty": uncertainty,
+        }, _contract())
+        assert not report["grounded"]

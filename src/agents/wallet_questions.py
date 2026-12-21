@@ -32,6 +32,8 @@ def local_plan(question, previous):
 
 async def plan(question, previous, use_provider):
     fallback = local_plan(question, previous)
+    if re.search(r"\b(?:owns?|owner|identity|predict|profit|price)\b|safe to", question, re.I):
+        return "unsupported", "local"
     if not use_provider:
         return fallback, "local"
     if re.search(r"private[\s_-]*key|seed[\s_-]*phrase|recovery[\s_-]*phrase|password|"
@@ -62,7 +64,7 @@ async def plan(question, previous, use_provider):
             return None
     try:
         reply = json.loads(await asyncio.wait_for(generate(), timeout=5))
-        if isinstance(reply, dict) and reply.get("task") in TASKS:
+        if isinstance(reply, dict) and set(reply) == {"task"} and reply["task"] in TASKS:
             return reply["task"], "model_planned"
     except Exception:
         pass
@@ -75,7 +77,9 @@ def answer(task, wallet, rows, analysis, quality, model):
         inbound = task == "senders"
         peers = defaultdict(list)
         for row in rows:
-            if (row["to_address"] == wallet) == inbound:
+            if row["from_address"] == row["to_address"]:
+                continue
+            if row["to_address" if inbound else "from_address"] == wallet:
                 peers[row["from_address"] if inbound else row["to_address"]].append(row["tx_hash"])
         ranked = sorted(peers, key=lambda key: (-len(peers[key]), key))
         text = "Top direct " + task + " by transfer count. " if ranked else "No matching direct transfers in this sample."

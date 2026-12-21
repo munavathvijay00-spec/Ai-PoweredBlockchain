@@ -101,3 +101,14 @@ def test_all_citations_must_have_evidence():
     payload["summary"].update(finding_ids=["F1"], extra="unsupported text")
     assert not validate_wallet_payload(payload, contract)["grounded"]
     assert local_plan("sources", "patterns") == "patterns"
+
+
+def test_partial_provider_rows_preserve_fallbacks_and_count_invalid():
+    from src.ml.wallet_profile import indexed_rows
+    good = event(42)
+    good["provider_unique_id"] = "event42"
+    rows, quality = prepare(ROOT, indexed_rows([None, good, good, dict(good, unique_id=["bad"])]))
+    assert len(rows) == 1
+    assert rows[0]["block_number"] == good["block_number"]
+    assert rows[0]["block_timestamp"] is not None
+    assert quality["invalid"] == 2 and quality["duplicates"] == 1

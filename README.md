@@ -65,6 +65,12 @@ The diagnostic checks the saved checkpoint height/hash against the provider's bl
 
 Also inspect `GET /api/coverage` for retained block range, transaction timestamps, counts, checkpoint age, history categories and coverage limitations. A recent cursor timestamp proves activity, not completeness.
 
+## Reading the wallet baseline
+
+The wallet panel ranks the most recent active block against earlier comparison blocks. It shows ties and the number of blocks at least as unusual as the target. A small comparison sample makes each rank step larger. Check data coverage before interpreting activity gaps.
+
+The separate supervised classifier records false positives, the negative sample size and ten-bin expected calibration error. New training runs must beat a constant training-prevalence forecast on held-out Brier score to qualify for review. Existing artifacts retain their original evaluation metadata.
+
 ## Detection quality and evaluation
 
 `GET /api/flagged?min_score=20` returns **review-priority matches**, not transactions established to be fraudulent. The threshold 20 is a configurable operational cutoff and is **not a calibrated risk probability**. A score of 80 does **not** mean an 80% chance of fraud.

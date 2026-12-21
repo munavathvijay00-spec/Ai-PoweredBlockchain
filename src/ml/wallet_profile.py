@@ -17,16 +17,24 @@ FEATURES = ("Transfers", "Distinct peers", "Outgoing share", "New peer share",
 def indexed_rows(transfers):
     rows = []
     for t in transfers:
+        if not hasattr(t, "get"):
+            rows.append({})
+            continue
         try:
             block = int(t.get("block_number_hex"), 16)
         except (ValueError, TypeError):
             block = None
+        if block is None:
+            try:
+                block = int(str(t.get("block_number")))
+            except (ValueError, TypeError):
+                block = None
         meta, contract = t.get("metadata"), t.get("raw_contract")
-        rows.append(dict(t, tx_hash=t.get("hash"), provider_unique_id=t.get("unique_id"),
-                         evidence_key=t.get("unique_id"),
-                         block_number=block, value_text=str(t.get("value") or 0) if t.get("value") is not None else None,
-                         block_timestamp=meta.get("blockTimestamp") if isinstance(meta, dict) else None,
-                         contract_address=contract.get("address") if isinstance(contract, dict) else None))
+        rows.append(dict(t, tx_hash=t.get("hash") or t.get("tx_hash"), provider_unique_id=t.get("unique_id") or t.get("provider_unique_id"),
+                         evidence_key=t.get("unique_id") or t.get("evidence_key"),
+                         block_number=block, value_text=str(t.get("value") or 0) if t.get("value") is not None else t.get("value_text"),
+                         block_timestamp=(meta.get("blockTimestamp") if isinstance(meta, dict) else None) or t.get("block_timestamp"),
+                         contract_address=(contract.get("address") if isinstance(contract, dict) else None) or t.get("contract_address")))
     return sorted(rows, key=lambda row: row["block_number"] or 0, reverse=True)
 
 
@@ -35,6 +43,9 @@ def prepare(wallet, rows):
     seen, accepted = set(), []
     invalid = duplicates = missing_time = missing_block = self_count = unresolved = 0
     for raw in rows:
+        if not hasattr(raw, "keys"):
+            invalid += 1
+            continue
         r = dict(raw)
         src, dst = _address(r.get("from_address")), _address(r.get("to_address"))
         tx = str(r.get("tx_hash") or "").lower()
@@ -43,6 +54,9 @@ def prepare(wallet, rows):
             continue
         token = _address(r.get("contract_address"))
         event = r.get("provider_unique_id") or r.get("evidence_key")
+        if any(isinstance(value, (list, dict, set)) for value in (event, r.get("token_id"), r.get("category"))):
+            invalid += 1
+            continue
         key = (tx, event, src, dst, token, r.get("token_id"), r.get("category"))
         if event and key in seen:
             duplicates += 1
@@ -128,6 +142,8 @@ def _rank(vectors):
         differences.append(dict(feature=name, observed=round(observed, 3), typical=round(typical, 3),
                                 contrast=round(rank*100, 1)))
     return dict(percentile=percentile,
+                comparison_at_or_above=int(np.sum(calibration >= target)),
+                comparison_ties=int(np.sum(calibration == target)),
                 forest_percentile=round(100*float(np.mean(scores[:-1] < scores[-1])), 1),
                 above_training_range=[FEATURES[col] for col, value in zip(columns, excess[-1]) if value > 0],
                 training=cut, calibration=len(calibration),

@@ -18,8 +18,8 @@ class Database:
     Why a pool?
     - Creating a new connection takes ~50ms — too slow per query
     - A pool keeps connections ready for reuse
-    - min_size=5: always keep 5 ready
-    - max_size=20: never exceed 20 concurrent connections
+    - min_size=1: keep one warm connection for the free tier
+    - max_size=5: bound concurrent connections on a small free database
     """
     
     def __init__(self):
@@ -33,8 +33,8 @@ class Database:
         try:
             self.pool = await asyncpg.create_pool(
                 self.dsn,
-                min_size=5,
-                max_size=20,
+                min_size=1,
+                max_size=5,
                 command_timeout=60,
             )
             

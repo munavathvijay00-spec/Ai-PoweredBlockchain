@@ -117,6 +117,20 @@ def _emit(findings: list[dict[str, Any]], code: str, title: str, rows: list[dict
     })
 
 
+def _peer_summary(rows, field):
+    counts = Counter(_address(row[field]) for row in rows)
+    repeats = sum(n > 1 for n in counts.values())
+    peak = max(counts.values())
+    dated = sum(_timestamp(row.get("block_timestamp")) is not None for row in rows)
+    if not repeats:
+        note = "Each peer appears once in this group."
+    else:
+        note = f"Peers with multiple transfers: {repeats}. Highest count for one peer: {peak}."
+    if dated < len(rows):
+        note += f" Timestamps available for {dated} of {len(rows)} transfers."
+    return note, dict(repeating_peers=repeats, busiest_peer_transfers=peak, dated_transfers=dated)
+
+
 def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 30) -> dict[str, Any]:
     root = root.lower()
     records = deduplicate(rows)
@@ -163,16 +177,18 @@ def analyze_wallet(root: str, rows: list[dict[str, Any]], rapid_minutes: int = 3
         out_targets = {_address(row.get("to_address")) for row in out_group if _address(row.get("to_address")) != root}
         in_sources = {_address(row.get("from_address")) for row in in_group if _address(row.get("from_address")) != root}
         if len(out_targets) >= 3:
+            note, stats = _peer_summary(out_group, "to_address")
             _emit(
                 findings, "fan_out", "Observed fan-out from investigated wallet", list({_address(r["to_address"]): r for r in out_group}.values()),
-                f"The wallet sent one asset to {len(out_targets)} recipients across {len(out_group)} transfers. Check whether the transfers occurred together or over time.",
-                asset_key=asset_key, unique_recipients=len(out_targets), transfer_count=len(out_group),
+                f"The wallet sent one asset to {len(out_targets)} recipients across {len(out_group)} transfers. {note}",
+                asset_key=asset_key, unique_recipients=len(out_targets), transfer_count=len(out_group), **stats,
             )
         if len(in_sources) >= 3:
+            note, stats = _peer_summary(in_group, "from_address")
             _emit(
                 findings, "fan_in", "Observed fan-in to investigated wallet", list({_address(r["from_address"]): r for r in in_group}.values()),
-                f"The wallet received {len(in_group)} transfers of one asset from {len(in_sources)} senders. Compare timestamps to distinguish a burst from recurring receipts.",
-                asset_key=asset_key, unique_senders=len(in_sources), transfer_count=len(in_group),
+                f"The wallet received {len(in_group)} transfers of one asset from {len(in_sources)} senders. {note}",
+                asset_key=asset_key, unique_senders=len(in_sources), transfer_count=len(in_group), **stats,
             )
 
     # Rapid forwarding: receive then send same canonical asset soon afterwards. Values are

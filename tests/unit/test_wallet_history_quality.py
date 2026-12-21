@@ -96,3 +96,25 @@ def test_benchmark_discloses_class_coverage_and_small_sample_uncertainty():
         low, high = result["wilson95"]["recall"]
         assert low <= result["recall"] <= high
         assert high-low > .79
+
+
+def test_review_distinguishes_repeat_peers_and_missing_dates():
+    from src.agents.wallet_investigator import _review_payload
+    rows = [dict(row(i), to_address=f"0x{i:040x}") for i in range(1, 5)]
+    for group, count in [(rows, 0), (rows + [dict(row(6), to_address=rows[0]["to_address"])], 1)]:
+        contract = build_wallet_evidence(analyze_wallet(WALLET, group))
+        assert contract["findings"][0]["details"]["repeating_peers"] == count
+        payload = _review_payload(dict(topic="timing", review_step="Check the confirmed fraud from this wallet."), contract)
+        assert "linked block timestamps" in payload["summary"]["text"]
+        assert validate_wallet_payload(payload, contract)["grounded"]
+
+
+def test_synthetic_stress_against_count_baseline(capsys):
+    from scripts.validate_wallet_model import controlled_cases
+    cases = list(controlled_cases())
+    for pattern in ("gap", "burst"):
+        report = evaluate(c for c in cases if c["source"] in ("synthetic/control", "synthetic/"+pattern))
+        assert report["scored"] == 24 and report["positives"] == 12
+        with capsys.disabled():
+            for model, metrics in report["metrics"].items():
+                print(f"\nSynthetic {pattern} {model} TP={metrics['tp']} FP={metrics['fp']} FN={metrics['fn']}")

@@ -90,6 +90,30 @@ def evaluate(cases):
     return dict(report, metrics=metrics)
 
 
+def controlled_cases(trials=12):
+    """Synthetic controls, high volume and long gaps with unchanged volume."""
+    for i in range(trials):
+        for scenario in ("control", "burst", "gap"):
+            rng = random.Random(i)
+            wallet = f"0x{1000+3*i+('control','burst','gap').index(scenario):040x}"
+            rows, block = [], 0
+            for j in range(101):
+                block += rng.randint(1, 5)
+                count = rng.randint(1, 3)
+                if j == 100:
+                    if scenario == "gap":
+                        block += 1000
+                    if scenario == "burst":
+                        count += 15
+                for k in range(count):
+                    peer = rng.randint(1, 12)
+                    rows.append(dict(from_address=wallet, to_address=f"0x{peer:040x}",
+                                     category="external", block_number=block,
+                                     tx_hash=f"0x{len(rows)+1:064x}"))
+            yield dict(wallet=wallet, target_block=block, rows=rows,
+                       label=int(scenario != "control"), source="synthetic/"+scenario)
+
+
 def sensitivity(trials=20):
     wallet = "0x" + "1"*40
     pairs = []
@@ -115,7 +139,7 @@ def sensitivity(trials=20):
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        print(json.dumps(sensitivity(), indent=2))
+        print(json.dumps(dict(sensitivity=sensitivity(), synthetic_stress=evaluate(controlled_cases())), indent=2))
     else:
         with open(sys.argv[1], encoding="utf8") as stream:
             print(json.dumps(evaluate(json.loads(line) for line in stream if line.strip()), indent=2))

@@ -213,7 +213,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const dt=Math.min(elapsed,50);
      if(motion)animationTime.current+=dt;
      const timestamp=animationTime.current;
-     const dpr=Math.min(window.devicePixelRatio||1,addresses.length>500?1.5:2);
+     const dpr=Math.min(window.devicePixelRatio||1,addresses.length>750?1.25:addresses.length>500?1.5:2);
      const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
      const pw=Math.floor(w*dpr),ph=Math.floor(h*dpr);
      if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
@@ -276,7 +276,8 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        particles.push(Math.sin(i*71)*.99+.018*Math.sin(drift+i),Math.cos(i*23)*.99+.024*Math.cos(drift+i),2.6*dpr,.14,.26,.42);
      }
      const tick=timestamp*0.00016;
-     const segments=scoped.length>1500?1:6;
+     const dense=scoped.length>750;
+     const segments=scoped.length>1500?1:dense?2:6;
      for(const edge of edgesToDraw){
        const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];
        if(!a||!b)continue;
@@ -285,19 +286,19 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        const opacity=highlight.size?(active?1:.04):focusId?(active?.8:.045):.19;
        const col=highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20];
        if(rebuild){
-       let start=a;
-       for(let segment=1;segment<=segments;segment++){
-         const end=curvePoint(a,b,segment/segments,segments>1);
-         edgeLines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
-         start=end;
+         let start=a;
+         for(let segment=1;segment<=segments;segment++){
+           const end=curvePoint(a,b,segment/segments,segments>1);
+           edgeLines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
+           start=end;
+         }
        }
-       }
-       if(motion&&particles.length<1560*6&&(highlight.size?active:!focusId||active)){
+       if(motion&&particles.length<(dense?840:1560)*6&&(highlight.size?active:!focusId||active)){
          // Particle position travels FROM sender TO recipient. It is an animated
          // direction indicator for recorded edges, not a live transaction event.
          const seed=(index.get(edge.from)*31+index.get(edge.to)*17)%101;
          const t=highlight.size?(tick*2)%1:(tick+seed/101)%1;
-         for(let tail=3;tail>=0;tail--){
+         for(let tail=dense&&!active?1:3;tail>=0;tail--){
            if(t<tail*.012)continue;
            const position=curvePoint(a,b,t-tail*.012,segments>1);
            const intensity=1-tail*.21;

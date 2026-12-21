@@ -122,32 +122,38 @@ jobs:
                   dates = sorted(t["timestamp"][:10] for t in records)
                   print("RESULT",name,len(p),int((p>=threshold).sum()),dates[0],dates[-1])
           
-          base="https://eth.blockscout.com/api/v2/transactions"
-          with httpx.Client(timeout=12,follow_redirects=True) as client:
-              response=client.get(base)
-              print("FETCH recent",response.status_code)
-              if response.is_success:
-                  evaluate("unlabelled recent", [t for t in response.json()["items"] if usable(t)])
+          # Read public mainnet data. No account, credentials or writes.
+          with httpx.Client(timeout=20,follow_redirects=True) as client:
+              def rpc(method, params):
+                  response=client.post("https://ethereum-rpc.publicnode.com",json={
+                      "jsonrpc":"2.0","id":1,"method":method,"params":params})
+                  response.raise_for_status()
+                  return response.json()["result"]
+          
+              from datetime import datetime, timezone
+              from functools import lru_cache
+              @lru_cache(None)
+              def date(block):
+                  return datetime.fromtimestamp(int(rpc("eth_getBlockByNumber",[block,False])["timestamp"],16),timezone.utc).isoformat()
+              def normalize(t):
+                  return {"from":{"hash":t["from"]},"to":{"hash":t["to"] or ""},
+                      "hash":t["hash"], "gas_limit":int(t["gas"],16),"gas_price":int(t["gasPrice"],16),
+                      "value":int(t["value"],16),"timestamp":date(t["blockNumber"])}
+              latest=rpc("eth_getBlockByNumber",["finalized",True])
+              recent=[normalize(t) for t in latest["transactions"]]
+              evaluate("unlabelled recent", [t for t in recent if usable(t)])
               source=client.get("https://raw.githubusercontent.com/DS2L/Poison-Hunter/29971230d87ba7b7ea610c9ac4776f7a35751f39/phishing_transfers_sample.csv")
               source.raise_for_status()
               hashes=sorted({r["tx_hash"].lower() for r in csv.DictReader(io.StringIO(source.text))})
               records=[]
-              errors=Counter()
               for h in hashes:
-                  if not b.TX_HASH.fullmatch(h): continue
-                  try:
-                      time.sleep(.35)
-                      res=client.get(base+"/"+h)
-                      if not res.is_success:
-                          errors[res.status_code]+=1
-                          if res.status_code in (403,429) or sum(errors.values())>=6: break
-                          continue
-                      t=res.json()
-                      if t["hash"].lower()==h and usable(t):
-                          records.append(t)
-                  except httpx.HTTPError:
-                      errors["network"]+=1
-                      if sum(errors.values())>=6: break
-              print("FETCH external",len(hashes),len(records),errors)
+                  assert b.TX_HASH.fullmatch(h)
+                  time.sleep(.25)
+                  tx=rpc("eth_getTransactionByHash",[h])
+                  if tx and tx["hash"].lower()==h:
+                      t=normalize(tx)
+                      if usable(t): records.append(t)
+              print("FETCH external",len(hashes),len(records))
+              assert records
               evaluate("phishing positive only",records)
           PY

@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 import asyncio
+from datetime import datetime, timezone, timedelta
 import json
 import os
 import sys
@@ -116,7 +117,9 @@ async def _verify_grounded_ai_runtime(db):
             logger.info("Grounded AI runtime verification deferred: provider not configured")
             return
         quality = await ai_quality_summary(db, provider=provider, model=model)
-        if quality.get("last_grounded_at") is not None:
+        last = quality.get("last_grounded_at")
+        # A historical success cannot verify current credentials or provider availability.
+        if isinstance(last, datetime) and last.tzinfo and timedelta(0) <= datetime.now(timezone.utc) - last < timedelta(hours=1):
             logger.info("Grounded AI runtime already verified: provider={} model={} accepted_runs={}", provider, model, quality.get("grounded_ai_runs"))
             return
         row = await db.fetchrow("""
@@ -258,6 +261,8 @@ async def observe_http(request: Request, call_next):
     try:
         response = await call_next(request)
         status = response.status_code
+        if request.url.path in ("/app/", "/app/index.html"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
     finally:
         elapsed = time.monotonic() - start

@@ -110,6 +110,10 @@ function createRenderer(gl){
       vec2 uv = gl_PointCoord * 2.0 - 1.0;
       float radius = length(uv);
       if (radius > 1.0) discard;
+      if(spriteSize < 10.5*pixelRatio){
+        gl_FragColor=vec4(c,1.0-smoothstep(.28,.83,radius));
+        return;
+      }
       float core = 1.0 - smoothstep(0.49, 0.535, radius);
       float halo = 0.13 * (1.0 - smoothstep(0.50, 0.86, radius));
       float rim = smoothstep(0.36,0.49,radius);
@@ -120,10 +124,7 @@ function createRenderer(gl){
       vec3 water=mix(vec3(.07,.17,.26),c,.21);
       vec3 glass = water*(.68+.36*(1.0-uv.y)) + c*(.64*rim+.16*reflection) + vec3(.40*shine+.10*reflection+.09*rim);
       float alpha=core*(.52+.40*rim+.14*shine);
-      float bubble=step(10.5,spriteSize/pixelRatio);
-      vec3 tint=mix(c,mix(c,glass,core),bubble);
-      float opacity=mix(1.0-smoothstep(.28,.83,radius),max(alpha,halo),bubble);
-      gl_FragColor = vec4(tint,opacity);
+      gl_FragColor = vec4(mix(c,glass,core),max(alpha,halo));
     }`;
   const points = program(gl,
     'attribute vec2 xy; attribute float size; attribute vec3 color; varying vec3 c; varying float spriteSize; void main(){gl_Position=vec4(xy,0.,1.);gl_PointSize=size;c=color;spriteSize=size;}',
@@ -140,6 +141,16 @@ const headerClass='min-w-0 max-w-full rounded-xl border border-slate-700 bg-[#0b
 export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIST,rootAddress='',nodeContext=EMPTY_CONTEXT,expandedAddresses=EMPTY_LIST,onExpandAddress,expandingAddress='',ai=null,sample=false}) {
  const canvasRef=useRef(null),camera=useRef({yaw:.1,pitch:-.12,zoom:1}),pointer=useRef(null),projected=useRef([]),lastFrame=useRef(0),labelRefs=useRef(new Map()),zoomTarget=useRef(null);
  const [contextVersion,restoreContext]=useState(0);
+ // Programs belong to the canvas context, not a replay step or selection.
+ const gpu=useRef(null);
+ useEffect(()=>()=>{
+   if(!gpu.current)return;
+   const {gl,renderer}=gpu.current;
+   gpu.current=null;
+   if(gl.isContextLost())return;
+   gl.deleteBuffer(renderer.rings);gl.deleteBuffer(renderer.buffer);
+   gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);
+ },[contextVersion]);
  const animationTime=useRef(0);
  const redraw=useRef(()=>{});
  const hoverPointer=useRef(null),preview=useRef(null);
@@ -243,7 +254,10 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
    if(!gl&&!ctx){setError('Canvas rendering unavailable in this browser');return undefined;}
    let renderer;
    if(gl){
-   try{renderer=createRenderer(gl);}catch(e){setError('WebGL shader failed: '+e.message);return undefined;}
+   try{
+     if(!gpu.current||gpu.current.gl!==gl)gpu.current={gl,renderer:createRenderer(gl)};
+     renderer=gpu.current.renderer;
+   }catch(e){setError('WebGL shader failed: '+e.message);return undefined;}
    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
    }
    const edgeBuffer=gl?.createBuffer();
@@ -260,6 +274,8 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      gl.drawArrays(gl.LINES,0,count);
    };
    const palette=walletColors;
+   const dimmed=new Map();
+   for(const [id,item] of palette)dimmed.set(id,item.color.map(v=>.15+.34*v));
    const degree=new Map(),activityByWallet=new Map();
    const record=(id,edge,incoming)=>{
      degree.set(id,(degree.get(id)||0)+1);
@@ -303,7 +319,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      if(stopped||!canDraw())return;
      if(motion)schedule();
      const elapsed=now-lastFrame.current;
-     if(motion&&!captureRef.current&&elapsed<(addresses.length>300?32:15))return;
+     if(motion&&!captureRef.current&&elapsed<15)return;
      lastFrame.current=now;
      const dt=Math.min(elapsed,50);
      if(motion)animationTime.current+=dt;
@@ -312,7 +328,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      // Hysteresis avoids quality oscillation on an isolated long frame or tab wake.
      const gap=previousDraw?now-previousDraw:0;previousDraw=now;
      if(motion&&gap>0&&gap<250){
-       const budget=addresses.length>300?34:17;
+       const budget=18;
        slowFrames=gap>budget*1.6?slowFrames+1:Math.max(0,slowFrames-1);
        fastFrames=gap<budget*1.25?fastFrames+1:0;
        if(slowFrames>=8){quality=Math.max(.6,quality*.85);slowFrames=0;fastFrames=0;}
@@ -448,11 +464,12 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      for(const i of order){
        const p=pts[i];
        const id=p.id;
-       if(!visibleSet.has(id))continue;
+       if(!visibleSet.has(id)||p.x < -72||p.y < -72||p.x>w+72||p.y>h+72)continue;
        const {color,phase}=palette.get(id);
        const pulse=motion?Math.sin(timestamp*.0021+phase):0;
        // Keep identity hues, with quieter unrelated wallets during inspection.
-       const tint=(focusId||highlight.size)&&!focusedWallets.has(id)?color.map(v=>.15+.34*v):color;
+       const muted=(focusId||highlight.size)&&!focusedWallets.has(id);
+       const tint=muted?dimmed.get(id):color;
        values.push(p.x/w*2-1,1-p.y/h*2,Math.min(pointSize,p.size*dpr*(id===hovered?.id?2.65:2.14)*(1+.065*pulse)),...tint);
        // Keep identity color inside each ring, including on selection.
        if(id===selected||id===root||id===hovered?.id||nodeContext[id]?.entityLabels?.length){
@@ -533,7 +550,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      }
    };
    // The paused canvas only needs a frame after interaction, resize or export.
-   const onLost=event=>{event.preventDefault();lost=true;sync();};
+   const onLost=event=>{event.preventDefault();lost=true;gpu.current=null;sync();};
    const onRestored=()=>restoreContext(version=>version+1);
    canvas.addEventListener('webglcontextlost',onLost);
    canvas.addEventListener('webglcontextrestored',onRestored);
@@ -557,7 +574,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      resize?.disconnect();
      document.removeEventListener('visibilitychange',sync);
      window.removeEventListener('resize',schedule);
-     cancelAnimationFrame(raf);if(!gl||lost)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.rings);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
+     cancelAnimationFrame(raf);if(!gl||lost)return;gl.deleteBuffer(edgeBuffer);};
  },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,speed,replayEdge,path,selectedVisible,walletColors]);
  const selectAt=event=>{
    if(!pointer.current)return;

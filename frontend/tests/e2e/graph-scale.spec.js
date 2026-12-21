@@ -21,6 +21,11 @@ for(const count of [100,500,1000]) {
           return original.apply(this,args);
         };
       }
+      const createProgram=WebGLRenderingContext.prototype.createProgram;
+      WebGLRenderingContext.prototype.createProgram=function(){
+        this.canvas.programCount=(this.canvas.programCount||0)+1;
+        return createProgram.call(this);
+      };
       const bufferData=WebGLRenderingContext.prototype.bufferData;
       WebGLRenderingContext.prototype.bufferData=function(target,data,usage){
         if(usage===this.STATIC_DRAW)this.canvas.staticUploads=(this.canvas.staticUploads||0)+1;
@@ -93,6 +98,7 @@ for(const count of [100,500,1000]) {
       }
     }
     if(count===100){
+      const initialPrograms=await canvas.evaluate(el=>el.programCount);
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
       await page.getByRole('button',{name:'Group by category'}).click();
@@ -125,6 +131,10 @@ for(const count of [100,500,1000]) {
       await expect(page.getByTestId('copilot-subject')).toContainText(addr(2));
       await page.getByRole('button',{name:'Jump to transfer 99',exact:true}).click();
       await expect(page.getByTestId('copilot-subject')).toContainText(ROOT);
+      if(stats.renderer==='clear'){
+        expect(initialPrograms).toBeGreaterThan(0);
+        expect(await canvas.evaluate(el=>el.programCount)).toBe(initialPrograms);
+      }
       expect(errors).toEqual([]);
     }
     if(count!==500)return;

@@ -190,6 +190,17 @@ def _validate_statement(
         return
 
     support = _support_text(contract, normalized)
+    # Hex identifiers are excluded from numeric matching. Check them separately
+    # against this statement's citations, including sender/recipient roles.
+    identifiers = set(re.findall(r"\b0x[a-f0-9]+\b", text.lower()))
+    if identifiers - set(re.findall(r"\b0x[a-f0-9]+\b", support.lower())):
+        reasons.append(f"{prefix}_unsupported_identifier")
+    if re.search(r"https?://|www\.", text, re.I):
+        reasons.append(f"{prefix}_external_link")
+    for role, field in (("sender", "from_address"), ("recipient", "to_address")):
+        for value in re.findall(rf"\b{role}(?: address)?(?: is| was)?\s*:?\s*(0x[a-f0-9]+)\b", text.lower()):
+            if value != str(contract.get("transaction", {}).get(field)).lower():
+                reasons.append(f"{prefix}_incorrect_{role}")
     support_lower = support.lower()
     statement_lower = text.lower()
     unsupported_sensitive = [
@@ -244,10 +255,13 @@ def validate_claims_payload(payload: Any, contract: dict[str, Any]) -> dict[str,
         reasons.append("uncertainty_too_long")
     elif any(term in uncertainty.lower() for term in ("confirmed fraud", "proves wrongdoing", "definitely fraudulent", "certainly illicit")):
         reasons.append("uncertainty_overclaim")
+    if isinstance(uncertainty, str):
+        if re.search(r"\d|https?://|www\.|\b(?:owns|belongs to|guaranteed|proven|guilty)\b", uncertainty, re.I):
+            reasons.append("uncertainty_uncited_fact")
     if not isinstance(claims, list):
         reasons.append("claims_not_array")
         claims = []
-    if len(claims) > 5:
+    if len(claims) > 3:
         reasons.append("too_many_claims")
 
     for index, claim in enumerate(claims):

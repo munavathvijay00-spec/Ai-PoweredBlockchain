@@ -53,6 +53,7 @@ function Baseline({model}){
       <span>{scored?'of comparison blocks scored lower':'active blocks available / minimum'}</span></div>
     <div className="wi-track"><i style={{width:Math.min(100,scored?model.percentile:n*100/required)+'%'}}/></div>
     {scored?<><p>Block {model.block} · {model.training} training blocks · {model.calibration} comparison blocks</p>
+      {Number.isInteger(model.comparison_at_or_above)&&<p>{model.comparison_at_or_above} of {model.calibration} comparison blocks scored as high or higher, including {model.comparison_ties} ties. Each block shifts the rank by about {(100/model.calibration).toFixed(1)} percentage points.</p>}
       {model.above_training_range?.length>0&&<p>Above the training maximum for {model.above_training_range.join(', ')}. Missing history can make activity gaps look longer.</p>}
       {model.differences.map(d=><div className="wi-row" key={d.feature}><span>{d.feature}</span><b>{fmt(d.feature,d.observed)} vs {fmt(d.feature,d.typical)}</b></div>)}
       <small>Observed vs training median. Descriptive differences, not causal explanations or fraud probabilities.</small>
@@ -73,7 +74,7 @@ export default function WalletIntelligence({wallet,result,loading}){
     <header className="wi-head"><div><b>Evidence briefing</b><h2>Wallet intelligence</h2></div>
       <div className="wi-links">{['Evidence','Ask','Data quality'].map(x=><button key={x} aria-pressed={tab===x} onClick={()=>setTab(x)}>{x}</button>)}</div>
     </header>
-    <div hidden={tab!=='Ask'}><WalletQuestions wallet={wallet}/></div>
+    <div hidden={tab!=='Ask'}><WalletQuestions key={wallet} wallet={wallet}/></div>
     {tab==='Evidence'&&<div className="wi-grid">
       <article>
         <div className="wi-head"><b>01 / Sample</b><small>{human(q.source)}</small></div>

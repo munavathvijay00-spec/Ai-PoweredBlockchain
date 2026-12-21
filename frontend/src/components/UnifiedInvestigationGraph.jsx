@@ -4,7 +4,7 @@ import { api } from '../api/client';
 const BubbleInvestigationGraph = lazy(() => import('./ScalableBubbleInvestigationGraph'));
 const normalized = value => String(value || '').toLowerCase();
 const short = value => value ? `${value.slice(0, 8)}…${value.slice(-5)}` : '—';
-const edgeKey = edge => edge.unique_id ? JSON.stringify([edge.tx_hash, edge.unique_id]) : [edge.raw_contract?.address, edge.token_id, edge.tx_hash, normalized(edge.source), normalized(edge.target), edge.asset, edge.category, edge.value].join('|');
+const edgeKey = edge => edge.unique_id ? JSON.stringify([edge.tx_hash, edge.unique_id]) : [edge.raw_contract?.address, edge.token_id, edge.tx_hash, normalized(edge.source), normalized(edge.target), edge.asset, edge.category, edge.value ?? edge.value_wei, edge.value==null?"wei":"display"].join('|');
 
 function ethFromWei(value) {
   try {
@@ -346,7 +346,7 @@ function WalletGraph({ wallet, fundFlow, ai }) {
     const seen = new Set();
     const indexed = new Set();
     const append = tx => {
-      const identity = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value].join('|');
+      const identity = [tx.hash, normalized(tx.from_address), normalized(tx.to_address), tx.asset, tx.category, tx.value,tx.unit,normalized(tx.contract_address||''),tx.token_id].join('|');
       if (!tx.unique_id && indexed.has(identity)) return;
       if (tx.unique_id) indexed.add(identity);
       const key = tx.unique_id ? JSON.stringify([tx.hash, tx.unique_id]) : identity;
@@ -365,6 +365,8 @@ function WalletGraph({ wallet, fundFlow, ai }) {
       risk_score: edge.risk_score,
       block_number: edge.block_number ?? (edge.block_number_hex ? Number(edge.block_number_hex) : null),
       unique_id: edge.unique_id,
+      contract_address: edge.raw_contract?.address || edge.contract_address,
+      token_id: edge.token_id,
       timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));
@@ -378,6 +380,8 @@ function WalletGraph({ wallet, fundFlow, ai }) {
       risk_score: edge.risk_score,
       block_number: edge.block_number ?? (edge.block_number_hex ? Number(edge.block_number_hex) : null),
       unique_id: edge.unique_id,
+      contract_address: edge.raw_contract?.address || edge.contract_address,
+      token_id: edge.token_id,
       timestamp: edge.block_timestamp || edge.timestamp,
       evidence_url: edge.evidence_url,
     }));

@@ -11,6 +11,8 @@ when its measured holdout metrics are excellent.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from tempfile import NamedTemporaryFile
 import hashlib
 import json
 import math
@@ -172,12 +174,26 @@ def _address_overlap(groups: Dict[str, list[Dict[str, Any]]]) -> Dict[str, int]:
 
 
 def _metrics(y_true: np.ndarray, probability: np.ndarray, threshold: float) -> Dict[str, float]:
+    if not np.isfinite(probability).all() or np.any((probability < 0) | (probability > 1)):
+        raise ValueError("Invalid model probabilities")
     pred = (probability >= threshold).astype(int)
+    bins = np.minimum((probability * 10).astype(int), 9)
+    error = 0.0
+    for index in range(10):
+        mask = bins == index
+        if mask.any():
+            error += float(mask.mean() * abs(probability[mask].mean() - y_true[mask].mean()))
+    negatives = y_true == 0
+    false_positives = int(pred[negatives].sum())
     result = {
         "precision": float(precision_score(y_true, pred, zero_division=0)),
         "recall": float(recall_score(y_true, pred, zero_division=0)),
         "f1": float(f1_score(y_true, pred, zero_division=0)),
         "brier": float(brier_score_loss(y_true, probability)),
+        "expected_calibration_error_10_bins": error,
+        "false_positives": false_positives,
+        "negative_controls": int(negatives.sum()),
+        "false_positive_rate": false_positives / int(negatives.sum()) if negatives.any() else None,
     }
     result["roc_auc"] = float(roc_auc_score(y_true, probability)) if len(set(y_true.tolist())) == 2 else 0.0
     return result
@@ -280,12 +296,15 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
     test_metrics = _metrics(y_test, test_prob, threshold)
     val_metrics = _metrics(y_val, val_prob, threshold)
 
+    # Compare against a constant forecast learned without accessing test labels.
+    test_metrics["training_prevalence_brier"] = float(np.mean((y_test - y_train.mean()) ** 2))
     sample_tier = "production_candidate" if len(rows) >= 500 else "research_shadow"
     benchmark_quality_pass = bool(
         sample_tier == "production_candidate"
         and not any(overlaps.values())
         and test_metrics["roc_auc"] >= 0.70
         and test_metrics["f1"] >= 0.60
+        and test_metrics["brier"] < test_metrics["training_prevalence_brier"]
     )
     source_diversity_pass = len(label_sources) >= MIN_PRODUCTION_LABEL_SOURCES
     production_quality_pass = bool(benchmark_quality_pass and source_diversity_pass)
@@ -324,6 +343,7 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
         "promotion_blockers": [] if production_quality_pass else [
             reason for condition, reason in (
                 (benchmark_quality_pass, "benchmark_quality_gate_not_passed"),
+                (test_metrics["brier"] < test_metrics["training_prevalence_brier"], "does_not_beat_constant_forecast"),
                 (source_diversity_pass, "requires_independent_second_label_source"),
             ) if not condition
         ],
@@ -338,7 +358,14 @@ async def train_independent_model(limit: int = 5000) -> Dict[str, Any]:
     }
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "calibrator": calibrator, "metadata": metadata}, MODEL_PATH)
+    # Readers must never deserialize a partially written replacement.
+    with NamedTemporaryFile(dir=MODEL_PATH.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        joblib.dump({"model": model, "calibrator": calibrator, "metadata": metadata}, temporary)
+        temporary.replace(MODEL_PATH)
+    finally:
+        temporary.unlink(missing_ok=True)
     METADATA_PATH.write_text(json.dumps(metadata, indent=2, sort_keys=True))
     return metadata
 
@@ -359,12 +386,21 @@ def load_independent_bundle() -> Dict[str, Any]:
     return bundle
 
 
+@lru_cache(maxsize=1)
+def _prediction_bundle(path: Path, inode: int, modified: int, size: int):
+    """Cache only validated bundles. A replaced artifact changes the cache key."""
+    return load_independent_bundle()
+
+
 def predict_independent(row: Dict[str, Any]) -> Dict[str, Any]:
-    bundle = load_independent_bundle()
+    stat = MODEL_PATH.stat()
+    bundle = _prediction_bundle(MODEL_PATH, stat.st_ino, stat.st_mtime_ns, stat.st_size)
     raw = float(bundle["model"].predict_proba(np.asarray([_vector(row)], dtype=float))[0, 1])
     probability = float(bundle["calibrator"].predict_proba(np.asarray([[raw]], dtype=float))[0, 1])
     metadata = bundle["metadata"]
     threshold = float(metadata["threshold"])
+    if not all(0 <= value <= 1 for value in (raw, probability, threshold)):
+        raise ValueError("Invalid independent model output or threshold")
     return {
         "label": int(probability >= threshold),
         "probability": probability,

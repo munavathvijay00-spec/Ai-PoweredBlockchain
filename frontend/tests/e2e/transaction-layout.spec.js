@@ -86,3 +86,29 @@ test('compact navigation, transaction evidence and presentation guide', async ({
   await page.getByRole('navigation',{name:'Compact workspace'}).getByRole('button',{name:'Investigate'}).click();
   await expect(page.getByRole('textbox',{name:'Ethereum wallet address'})).toBeVisible();
 });
+
+test('transfer intervals fit and retain selection across screen sizes', async ({page})=>{
+  await mockMonitor(page);
+  const group=page.getByRole('group',{name:'Transfer intervals, oldest to newest'});
+  const bins=group.getByRole('button');
+  await expect(bins).toHaveCount(24);
+  for(const width of [390,768,1024,1440]){
+    await page.setViewportSize({width,height:900});
+    await expect(group).toBeVisible();
+    const fits=await group.evaluate(el=>{
+      const bounds=el.getBoundingClientRect();
+      return bounds.left>=-1 && bounds.right<=innerWidth+1 && [...el.children].every(button=>{
+        const rect=button.getBoundingClientRect();
+        return rect.width>=24 && rect.height>=24 && rect.right<=bounds.right+1;
+      });
+    });
+    expect(fits, 'interval layout at '+width).toBeTruthy();
+  }
+  await bins.last().click();
+  await page.mouse.move(0,0);
+  await expect(bins.last()).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.cs-interval-caption')).toContainText('2 transfers');
+  await bins.first().focus();
+  await expect(bins.first()).toHaveAttribute('aria-pressed','true');
+  await expect(bins.last()).toHaveAttribute('aria-pressed','false');
+});

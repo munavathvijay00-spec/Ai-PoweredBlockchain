@@ -127,7 +127,7 @@ export function Activity({rows,updated}){
   const max=Math.max(1,...bins);
   const total=bins.slice(12).reduce((a,b)=>a+b,0);
   const points=bins.map((v,i)=>(i*20+10)+','+(67-v/max*56)).join(' ');
-  const title=i=>new Date(last-(23-i)*width).toISOString().slice(0,19)+' UTC · '+bins[i]+' transfers · '+(bins[i]/(width/60000)).toFixed(2)+'/min';
+  const title=i=>'Ending '+new Date(last-(23-i)*width).toISOString().slice(0,19)+' UTC · '+bins[i]+' transfers · '+(bins[i]/(width/60000)).toFixed(2)+'/min';
   if(!times.length)return <p className="cs-deck">Activity chart requires timestamped records on this page.</p>;
   return <section className="cs-wave" aria-label="Page activity">
     <div><b>Transfer activity</b><p>Current page · {times.length} dated rows · {width/60000} min bins</p>
@@ -138,7 +138,7 @@ export function Activity({rows,updated}){
       <polygon points={'10,73 '+points+' 470,73'} fill="#48d6ff1c"/>
       <polyline points={points} stroke="#70e6ff" strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
     </svg>
-    <div className="cs-heat">{bins.map((v,i)=><button key={i} aria-label={title(i)} title={title(i)} onFocus={()=>setHover(i)} onMouseEnter={()=>setHover(i)} onClick={()=>setHover(i)} style={{opacity:.22+.78*v/max}}/>)}</div>
-    <small>{hover==null?'Inspect a time bin · oldest to newest':title(hover)}</small></div>
+    <div className="cs-heat" role="group" aria-label="Transfer intervals, oldest to newest">{bins.map((v,i)=><button key={i} aria-pressed={hover===i} aria-label={title(i)} title={title(i)} onFocus={()=>setHover(i)} onMouseEnter={()=>setHover(i)} onClick={()=>setHover(i)} style={{opacity:.22+.78*v/max}}/>)}</div>
+    <small className="cs-interval-caption">{hover==null?'Select an interval · oldest to newest':title(hover)}</small></div>
   </section>;
 }

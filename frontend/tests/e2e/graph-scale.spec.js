@@ -111,6 +111,20 @@ for(const count of [100,500,1000]) {
       await expect(page.getByText(/2 wallets · 1 observed transfers/)).toBeVisible();
       await page.getByRole('button',{name:'Clear graph filters'}).click();
       await expect(page.getByText(/100 wallets · 99 observed transfers/)).toBeVisible();
+      await page.getByRole('button',{name:/Collapse Bridge/}).click();
+      await expect(page.getByText(/99 wallets · 98 observed transfers/)).toBeVisible();
+      await page.getByRole('button',{name:/Expand Bridge/}).click();
+      await page.getByLabel('Graph asset').selectOption('ETH');
+      await page.getByLabel('Maximum transfer amount').fill('0.05');
+      await expect(page.getByText('No transfers in this view')).toBeVisible();
+      await page.getByRole('button',{name:'Clear graph filters'}).click();
+      await page.getByLabel('Find graph wallet').fill(addr(2));
+      await page.getByLabel('Find graph wallet').press('Enter');
+      await expect(page.getByText('Asset mix · transfer count')).toBeVisible();
+      await page.getByRole('button',{name:'Evidence copilot',exact:true}).click();
+      await expect(page.getByTestId('copilot-subject')).toContainText(addr(2));
+      await page.getByRole('button',{name:'Jump to transfer 99',exact:true}).click();
+      await expect(page.getByTestId('copilot-subject')).toContainText(ROOT);
       expect(errors).toEqual([]);
     }
     if(count!==500)return;

@@ -13,6 +13,7 @@ export function TraceLink({edge:e,sample}){
 
 export function History({rows,mode,count,seek,playing,toggle,speed,setSpeed}){
   const last=rows[count-1];
+  const steps=Math.min(32,rows.length);
   return <div className="cs-deck">
     <div className="cs-tools">
       <b>Transaction replay</b>
@@ -24,11 +25,16 @@ export function History({rows,mode,count,seek,playing,toggle,speed,setSpeed}){
       <input type="range" aria-label="Visible transfers" min={0} max={rows.length} value={count} onChange={e=>seek(+e.target.value)}/>
       <button onClick={()=>seek(null)}>All {rows.length}</button>
     </div>
+    {last&&<div className="cs-route" key={last.id}><span>{compact(last.from)}</span><i aria-hidden="true" style={{'--beat':1/speed+'s'}} className={playing?'travelling':''}/><span>→ {compact(last.to)}</span></div>}
+    {steps>0&&<div className="cs-track" role="group" aria-label="Replay milestones">{Array.from({length:steps},(_,i)=>{
+      const n=Math.ceil((i+1)*rows.length/steps),edge=rows[n-1];
+      return <button key={n} aria-label={'Jump to transfer '+n} title={when(edge)+' · '+amount(edge)} data-past={n<=count} onClick={()=>seek(n)}/>;
+    })}</div>}
     <p>{mode} order · {count}/{rows.length} · {mode==='Record'?'Chronology unavailable':mode==='Block'?'Some timestamps missing':'One event per step'} · {last?when(last)+' · Block '+block(last)+' · '+amount(last):'No transfers shown'}</p>
   </div>;
 }
 
-function Copilot({edges,root,ai,sample}){
+function Copilot({edges,root,ai,sample,isRoot}){
   const [query,setQuery]=useState(''),[question,ask]=useState('Summarize this wallet');
   const peers=grouped(edges,root).filter(p=>p.id!==root);
   const incoming=edges.filter(e=>e.to===root),outgoing=edges.filter(e=>e.from===root);
@@ -63,7 +69,7 @@ function Copilot({edges,root,ai,sample}){
     <div aria-live="polite"><b>{question}</b><p>{answer}</p></div>
     <small>Calculated from displayed records · {sources.length} matching · up to 3 references below</small>
     {sources.slice(0,3).map(e=><TraceLink key={e.id} edge={e} sample={sample}/>)}
-    {showClaims&&<><b>{sample?'Sample explanation':ai?.ai_used?'AI · full root investigation':'Rule findings · full root investigation'}</b>
+    {showClaims&&isRoot&&<><b>{sample?'Sample explanation':ai?.ai_used?'AI · full root investigation':'Rule findings · full root investigation'}</b>
       {sample?<p>Sample transfers illustrate a fan-out followed by a return. Inspect the arrows and transaction IDs to check each step.</p>:claims.length?claims.slice(0,4).map((c,i)=><article key={i}>{c.text} {c.citations.flatMap(r=>r.evidence_urls||[]).filter(url=>/^https:\/\/etherscan\.io\//i.test(url)).map((url,j)=><a key={j} href={url} target="_blank" rel="noreferrer"> Source {j+1} ↗ </a>)}</article>):<p>No cited AI response available. Only record-based results are shown.</p>}
       {ai?.uncertainty&&<p>{ai.uncertainty}</p>}</>}
   </div>;
@@ -75,7 +81,19 @@ export function WalletCard({id,edges,context,sample}){
   const split=Math.floor(links.length/2);
   const inCount=links.filter(e=>e.to===id).length;
   const outCount=links.filter(e=>e.from===id).length;
-  const peak=links.reduce((n,e)=>Math.max(n,Number(e.tx.risk_score)||0),0);
+  const assets=new Map();
+  let first=Infinity,last=-Infinity,peak=null,scored=0;
+  for(const e of links){
+    assets.set(e.asset,(assets.get(e.asset)||0)+1);
+    if(e.time!=null){first=Math.min(first,e.time);last=Math.max(last,e.time)}
+    const score=e.tx.risk_score;
+    if(score!=null&&String(score).trim()&&Number.isFinite(Number(score))){
+      scored++;
+      if(!peak||Number(score)>Number(peak.tx.risk_score))peak=e;
+    }
+  }
+  const peers=grouped(links,id).filter(p=>p.id!==id).map(p=>({...p,total:p.incoming.length+p.outgoing.length})).sort((a,b)=>b.total-a.total);
+  const date=t=>new Date(t).toISOString().slice(0,10);
   return <div className="cs-deck">
     {label&&<b>{typeof label==='string'?label:label.name||label.label||'Labeled address'}</b>}
     <b>Transfer counts · this view</b>
@@ -84,7 +102,17 @@ export function WalletCard({id,edges,context,sample}){
       <span>Out {outCount}</span><meter max={links.length||1} value={outCount}/>
     </div>
     {split>0&&<small>Incoming · first {split} records {links.slice(0,split).filter(e=>e.to===id).length} / last {split} records {links.slice(-split).filter(e=>e.to===id).length}</small>}
-    <small>{peak?'Peak review score '+peak:'No positive score shown'} · last 24 records</small>
+    <b>Observed activity</b>
+    <small>{Number.isFinite(first)?date(first)+' to '+date(last)+' UTC · '+Math.floor((last-first)/86400000)+' full days observed':'Dates unavailable'} · Wallet creation date unknown</small>
+    <b>Asset mix · transfer count</b>
+    {[...assets].sort((a,b)=>b[1]-a[1]).map(([asset,n])=><div key={asset} className="cs-mix"><span>{asset}</span><meter max={links.length} value={n}/><span>{n} · {Math.round(100*n/links.length)}%</span></div>)}
+    <b>Top counterparties by count</b>
+    {peers.slice(0,3).map(p=><small key={p.id} title={p.id}>{compact(p.id)} · {p.incoming.length} in / {p.outgoing.length} out</small>)}
+    {!peers.length&&<small>No peers in this view</small>}
+    <b>{peak?'Peak review score '+peak.tx.risk_score:'No scored records'}</b>
+    <small>{scored} of {links.length} scored · Highest reported transaction score in this view. This does not rate the wallet owner.</small>
+    {peak&&<TraceLink edge={peak} sample={sample}/>}
+    <small>Direction · last 24 records</small>
     <div className="cs-bars" aria-label="Incoming cyan, outgoing orange">{links.slice(-24).map(e=><i key={e.id} title={amount(e)+' · '+when(e)} style={{height:e.to===id?'100%':'55%',background:e.to===id?'#69deff':'#ffb777'}}/>)}</div>
     <small>Incoming cyan · Outgoing orange</small>
     {!sample&&<a href={'https://etherscan.io/address/'+id} target="_blank" rel="noreferrer">Open wallet ↗</a>}
@@ -93,6 +121,7 @@ export function WalletCard({id,edges,context,sample}){
 
 export function Tools({edges,root,addresses,selected,ai,sample,path,start,end,setStart,setEnd,capture,open,setOpen}){
   const [message,notice]=useState('');
+  const subject=selected||root;
   const choices=addresses.map(id=><option key={id} value={id}>{compact(id)}</option>);
   return <>
     <div className="cs-tools">
@@ -109,7 +138,7 @@ export function Tools({edges,root,addresses,selected,ai,sample,path,start,end,se
       <p>{!end?'Choose two wallets.':start===end?'Select different wallets.':path.length?path.length+' directed hops · connectivity only. Time order and common ownership are not implied.':'No directed connection in the displayed transfers. Try swapping direction.'}</p>
       {path.map(e=><TraceLink key={e.id} edge={e} sample={sample}/>)}
     </div>}
-    {open==='Evidence copilot'&&<div className="cs-deck">{!sample&&<WalletQuestions wallet={root}/>}<details open={sample}><summary>Filtered graph · local calculations</summary><Copilot edges={edges} root={root} ai={ai} sample={sample}/></details></div>}
+    {open==='Evidence copilot'&&<div className="cs-deck" key={subject}><b className="break-all" data-testid="copilot-subject">{subject===root?"Root wallet":"Selected wallet"} · {subject}</b>{!sample&&<WalletQuestions wallet={subject}/>}<details open={sample}><summary>Filtered graph · local calculations</summary><Copilot edges={edges} root={subject} isRoot={subject===root} ai={subject===root?ai:null} sample={sample}/></details></div>}
     {open==='Report studio'&&<div className="cs-deck"><b>Export this view · {edges.length} transfers</b>
       <p>Includes the graph image, visible records, direction counts, review limits and available cited findings. Open the downloaded HTML and print to save a PDF.</p>
       <button onClick={()=>{notice('Preparing graph…');capture(notice)}}>Download investigation report</button><span role="status">{message}</span></div>}

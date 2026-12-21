@@ -257,3 +257,10 @@ body:has(.cs-wide,.cs-demo) :is(.trace-guide,.trace-dock){display:none}
 .cs-kpis>div,.cs-flowhead>div{padding:4px}
 .cs-flowhead small{font-size:11px}
 }
+
+.cs-wave .cs-bin{grid-column:1/-1;min-width:0;max-height:260px;overflow:auto;background:#081322;padding:12px;border-radius:12px}
+.cs-wave .cs-bin :is(header,div){display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 4px;font-size:13px;border-bottom:1px solid #253b51}
+.cs-wave .cs-bin a,.cs-wave .cs-bin button{color:#89ecff;text-decoration:underline;text-underline-offset:3px}
+.cs-wave .cs-heat button[aria-pressed=true]{outline:2px solid white;opacity:1!important}
+.cs-monitor .cs-monitor-title{font-size:22px;font-weight:650;letter-spacing:-.035em;color:#eef7ff;margin:25px 0 12px}
+.cs-wave>div:nth-child(2){min-width:0}

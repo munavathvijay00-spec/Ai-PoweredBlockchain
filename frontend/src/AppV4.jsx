@@ -326,7 +326,7 @@ export default function AppV4() {
           </div>
           {unavailable&&<section className="cs-outage" role="status"><strong>Live data unavailable</strong><p>Wallet lookups and network monitoring are paused. This page checks for recovery automatically.</p><button onClick={()=>setDemo(true)}>Open synthetic demo ↗</button></section>}
           {!unavailable&&workspace === 'investigate' && <Investigation initialAddress={initial} remember={id=>setRecent(old=>[id,...old.filter(x=>x!==id)].slice(0,3))} />}
-          {!unavailable&&workspace === 'monitor' && <div className="cs-monitor"><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded /></Suspense></div>}
+          {!unavailable&&workspace === 'monitor' && <div className="cs-monitor"><h2 className="cs-monitor-title">Network monitor</h2><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded /></Suspense></div>}
         </div>
         <footer className="cs-main-foot"><span>ChainScope / Research prototype</span><span>Review signals are not fraud verdicts.</span></footer>
       </div>

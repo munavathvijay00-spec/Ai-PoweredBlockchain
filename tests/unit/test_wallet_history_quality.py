@@ -118,3 +118,44 @@ def test_synthetic_stress_against_count_baseline(capsys):
         with capsys.disabled():
             for model, metrics in report["metrics"].items():
                 print(f"\nSynthetic {pattern} {model} TP={metrics['tp']} FP={metrics['fp']} FN={metrics['fn']}")
+
+
+@pytest.mark.asyncio
+async def test_independent_cursor_chains_and_limits():
+    first = dict(transfers=[], outgoing_next_page_key="repeat", incoming_next_page_key="1")
+
+    async def page(wallet, count, out, inc, *args):
+        if out:
+            return dict(transfers=[dict(unique_id="out")], outgoing_next_page_key=out)
+        return dict(transfers=[dict(unique_id=inc, block_number_hex=hex(int(inc)))],
+                    incoming_next_page_key=str(int(inc)+1))
+
+    with patch.object(routes, "wallet_indexed_transfers", side_effect=page) as fetch:
+        result = await routes._history(WALLET, first)
+    assert result["interruptions"] == {"outgoing": "invalid_cursor"}
+    assert result["direction_pages"] == {"outgoing": 2, "incoming": 5}
+    assert result["incoming_next_page_key"] == "5" and result["outgoing_next_page_key"] is None
+    assert result["returned"] == 5 and fetch.await_count == 5
+    assert result["transfers"][0]["unique_id"] == "4"
+
+
+@pytest.mark.asyncio
+async def test_first_page_failure_preserves_other_direction():
+    from time import monotonic
+    from fastapi import HTTPException
+    page = dict(transfers=[dict(unique_id="good")])
+    with patch.object(routes, "wallet_indexed_transfers", side_effect=[TimeoutError(), page]):
+        result = await routes._history(WALLET, await routes._first_sample(WALLET, monotonic()+2))
+    assert result["interruptions"] == {"outgoing": "provider"}
+    assert result["direction_pages"] == {"outgoing": 0, "incoming": 1}
+    assert result["returned"] == 1
+    with patch.object(routes, "wallet_indexed_transfers", side_effect=[TimeoutError(), dict(transfers=[])]):
+        with pytest.raises(HTTPException):
+            await routes._first_sample(WALLET, monotonic()+2)
+
+
+def test_fallback_event_identity_ignores_metadata_key_order():
+    a = dict(hash="tx", raw_contract={"address": "token", "decimals": 6})
+    b = dict(a, raw_contract={"decimals": 6, "address": "token"})
+    assert routes._event_key(a) == routes._event_key(b)
+    assert routes._event_key(a) != routes._event_key(dict(a, token_id="2"))

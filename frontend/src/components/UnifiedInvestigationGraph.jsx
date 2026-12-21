@@ -423,6 +423,7 @@ function WalletGraph({ wallet, fundFlow, ai }) {
   }
 
   return <section className="space-y-5" aria-labelledby="unified-graph-title">
+    {graph?.history_interrupted&&<p role="status" className="panel p-4 text-amber-200">Partial graph. History interrupted for {Object.keys(graph.interruptions||{}).join(', ')||'some transfers'}. Missing connections may change the pattern.</p>}
     <ExplainableFindings fundFlow={fundFlow} />
     <MultiHopTracePanel wallet={wallet} fundFlow={fundFlow} />
     <TokenFlowExplorer tokenFlow={fundFlow?.token_flow} />

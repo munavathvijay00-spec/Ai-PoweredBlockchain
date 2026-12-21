@@ -53,8 +53,8 @@ function Guide({workspace}){
   </nav>
 }
 
-export function StudioNav({workspace,setWorkspace}){
-  const [demo,setDemo]=useState(false),[compact,setCompact]=useState(false),[present,setPresent]=useState(false);
+export function StudioNav({workspace,setWorkspace,demo,setDemo}){
+  const [compact,setCompact]=useState(false),[present,setPresent]=useState(false);
   const dialog=useRef(null);
   useEffect(()=>{
     const key=e=>{

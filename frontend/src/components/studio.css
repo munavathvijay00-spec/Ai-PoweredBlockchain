@@ -192,3 +192,33 @@ body:has(.cs-wide,.cs-demo) :is(.trace-guide,.trace-dock){display:none}
 @media(prefers-reduced-motion:reduce){
  .cs-studio *, .cs-studio *::before,.cs-studio *::after,.trace-guide *,.trace-dock *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+.cs-spectrum {background:linear-gradient(110deg,#0f2336,#091422)}
+.cs-spectrum button,.cs-folds button {min-height:36px;padding:4px 9px;border:1px solid #29425c;border-radius:12px;color:#d3eafa}
+.cs-spectrum button:is(:hover,[aria-pressed=true]),.cs-folds button[aria-expanded=false]{background:#143a50;border-color:#70e6ff;color:white}
+.cs-folds,.cs-launch{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.cs-folds small{flex-basis:100%;line-height:1.5}
+.cs-mix{display:grid;grid-template-columns:minmax(0,1fr) 32% auto;align-items:center;gap:6px;font:12px monospace;overflow-wrap:anywhere}
+.cs-mix meter{width:100%}
+.cs-route{display:flex;align-items:center;gap:10px;font:12px monospace;color:#b6eeff;flex-wrap:wrap}
+.cs-route i{position:relative;height:2px;flex:1;background:linear-gradient(90deg,#51ede4,#a697ff)}
+.cs-route i.travelling:after{content:'';position:absolute;width:7px;height:7px;top:-3px;border-radius:50%;background:white;box-shadow:0 0 10px #6dfaff;animation:cs-packet var(--beat) linear forwards}
+@keyframes cs-packet{from{left:0}to{left:98%}}
+.cs-track{display:flex;gap:2px;overflow:auto;padding:2px}
+.cs-track button{flex:1 0 24px;min-height:28px;background:linear-gradient(#294465,#294465) center/100% 6px no-repeat;border:0}
+.cs-track button[data-past=true]{background-image:linear-gradient(95deg,#26d8cb,#77c8ff)}
+.cs-track button:hover{background-size:100% 14px}
+.cs-stage .cs-scene{pointer-events:auto}
+.cs-stage .cs-parallax{transform-box:fill-box;transform-origin:center;transition:transform .2s ease-out}
+.cs-stage .cs-scene:not(.is-paused) .cs-parallax{transform:perspective(650px) rotateX(var(--rise,0deg)) rotateY(var(--spin,0deg))}
+.cs-stage .cs-launch{position:relative;z-index:2}
+.cs-launch button{font:600 13px system-ui;min-height:44px;padding:0 16px;border-radius:12px;color:#c5eeff;border:1px solid #416285;background:#0b2038}
+.cs-launch button:first-child{background:linear-gradient(115deg,#8ef9dd,#87cfff);color:#061827;box-shadow:0 6px 28px #38e3ff24}
+.cs-launch button:hover{filter:brightness(1.14)}
+@supports (animation-timeline:view()){
+ @media(prefers-reduced-motion:no-preference){
+  .cs-stage .cs-scene:not(.is-paused) svg{animation:cs-depart linear both;animation-timeline:view();animation-range:exit 0% exit 100%}
+  @keyframes cs-depart{to{translate:0 16%;scale:.92;opacity:.35}}
+ }
+}
+@media(prefers-reduced-motion:reduce){.cs-route i.travelling:after{animation:none}.cs-stage .cs-parallax{transform:none!important}}

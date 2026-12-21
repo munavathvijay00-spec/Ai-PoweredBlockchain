@@ -157,8 +157,22 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
  const [source,setSource]=useState(''),[end,setEnd]=useState('');
  const start=source||root, captureRef=useRef(null),pan=useRef({x:0,y:0}),shell=useRef(null);
  const [minimum,setMinimum]=useState(''),[score,setScore]=useState('');
+ const [folded,setFolded]=useState([]);
+ const hiddenRoles=useMemo(()=>new Set(cluster==='category'?folded:[]),[cluster,folded]);
+ const groupSizes=useMemo(()=>{
+   const totals=new Map();
+   for(const [id,{role}] of walletColors)if(id!==root)totals.set(role,(totals.get(role)||0)+1);
+   return totals;
+ },[walletColors,root]);
+ const [maximum,setMaximum]=useState('');
+ const [lookup,setLookup]=useState('');
  const rolesKey=cluster==='category'?JSON.stringify(addresses.map(id=>walletColors.get(id).role)):'';
- const timeline=useMemo(()=>sequence(edges.filter(e=>(asset==='ALL'||e.asset===asset)&&matchesTransfer(e,minimum,score))),[edges,asset,minimum,score]);
+ const timeline=useMemo(()=>sequence(edges.filter(e=>{
+   const from=walletColors.get(e.from)?.role,to=walletColors.get(e.to)?.role;
+   return (asset==='ALL'||e.asset===asset)&&matchesTransfer(e,minimum,score,maximum)
+     &&(categoryFilter==='ALL'||from===categoryFilter||to===categoryFilter)
+     &&(e.from===root||!hiddenRoles.has(from))&&(e.to===root||!hiddenRoles.has(to));
+ })),[edges,asset,minimum,maximum,score,categoryFilter,walletColors,hiddenRoles,root]);
  const count=Math.min(cursor??timeline.rows.length,timeline.rows.length);
  const seek=value=>{play(false);if(sample)setOpen('');setCursor(value);setSelectedEdge(null);setIsolate(false);setSelected('')};
  const toggle=()=>{if(!playing&&count===timeline.rows.length)seek(0);play(!playing)};
@@ -185,9 +199,10 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
    document.body.style.overflow='hidden';window.addEventListener('keydown',key);
    return ()=>{document.body.style.overflow=old;window.removeEventListener('keydown',key)};
  },[wide]);
- const scoped=useMemo(()=>timeline.rows.slice(0,count).filter(e=>(!isolate||!selected||e.from===selected||e.to===selected)&&(categoryFilter==='ALL'||walletColors.get(e.from)?.role===categoryFilter||walletColors.get(e.to)?.role===categoryFilter)),[timeline,count,isolate,selected,categoryFilter,walletColors]);
+ const scoped=useMemo(()=>timeline.rows.slice(0,count).filter(e=>!isolate||!selected||e.from===selected||e.to===selected),[timeline,count,isolate,selected]);
  const path=useMemo(()=>open==='Path finder'?route(scoped,start,end):[],[open,scoped,start,end]);
- const highlight=useMemo(()=>new Set(path.map(e=>e.id)),[path]);
+ const replayEdge=playing&&scoped.length?scoped[scoped.length-1]:null;
+ const highlight=useMemo(()=>new Set(path.length?path.map(e=>e.id):replayEdge?[replayEdge.id]:[]),[path,replayEdge]);
  const selectedVisible=scoped.some(e=>e.from===selected||e.to===selected)||selected===root;
  const save=notice=>{
    if(!layout){notice('Graph is loading. Try again shortly.');return}
@@ -266,6 +281,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      edge,from:index.get(edge.from),to:index.get(edge.to),
      color:highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20]
    }));
+   const replayStart=animationTime.current;
    let geometryKey='',pts=[],particleEdges=[],focusedWallets=new Set();
    let quality=1,slowFrames=0,fastFrames=0;
    let previousDraw=0;
@@ -402,7 +418,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
        for(let i=0;i<limit;i++){
          const {a,b,active,color:col,seed}=particleEdges[Math.floor(i*particleEdges.length/limit)];
          if(particles.length>=(dense?840:1560)*6)break;
-         const t=highlight.size?(tick*2)%1:(tick+seed/101)%1;
+         const t=replayEdge&&!path.length?Math.min(1,(timestamp-replayStart)*speed/1000):highlight.size?(tick*2)%1:(tick+seed/101)%1;
          for(let tail=dense&&!active?1:quality<.85?1:3;tail>=0;tail--){
            if(t<tail*.012)continue;
            const position=curvePoint(a,b,t-tail*.012,segments>1);
@@ -542,7 +558,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      document.removeEventListener('visibilitychange',sync);
      window.removeEventListener('resize',schedule);
      cancelAnimationFrame(raf);if(!gl||lost)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.rings);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
- },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible,walletColors]);
+ },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,speed,replayEdge,path,selectedVisible,walletColors]);
  const selectAt=event=>{
    if(!pointer.current)return;
    const dx=event.clientX-pointer.current.x,dy=event.clientY-pointer.current.y;
@@ -557,7 +573,12 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
    const nearest=nearestCurveAt(projected.current,scoped,x,y,rect.width);
    if(nearest){setSelected(nearest.from);setSelectedEdge(nearest.id);}
  };
- const focus=()=>{const q=norm(search);const match=addresses.find(a=>a.includes(q));if(q&&match)setSelected(match);};
+ const focus=()=>{
+   const q=norm(search);
+   const matches=q?addresses.filter(a=>visibleSet.has(a)&&a.includes(q)):[];
+   setLookup(matches.length===1?'':matches.length?matches.length+' matches · enter more characters':'No matching wallet in this view');
+   if(matches.length===1){play(false);setSelected(matches[0]);setSelectedEdge(null)}
+ };
  const selectedDetails=useMemo(()=>scoped.filter(e=>e.from===selected||e.to===selected).slice(0,20),[scoped,selected]);
  const currentEdge=scoped.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:scoped.filter(e=>e.to===selected).length,outgoing:scoped.filter(e=>e.from===selected).length,peers:new Set(scoped.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[scoped,selected]);
@@ -566,24 +587,33 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
     <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}><span aria-hidden="true">⛶　</span>{wide?'Exit fullscreen':'Fullscreen'}</button>
     <button aria-pressed={cluster===true} onClick={()=>setCluster(cluster!==true)}>{cluster===true?'Radial layout':'Cluster by hub'}</button>
     <button aria-pressed={cluster==='category'} onClick={()=>setCluster(cluster==='category'?false:'category')}>Group by category</button>
-    <Tools {...{edges:scoped,root,addresses,selected,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen:name=>{if(sample)play(false);setOpen(name)}}}/>
+    <Tools {...{edges:scoped,root,addresses,selected:selectedVisible?selected:null,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen:name=>{if(sample)play(false);setOpen(name)}}}/>
   </div>
   <History {...{rows:timeline.rows,mode:timeline.mode,count,seek,playing,toggle,speed,setSpeed}}/>
   {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
-  <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setMinimum("");setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
-  <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-4 py-3 text-xs text-slate-300"><label className="flex flex-wrap items-center gap-2">Wallet category <select aria-label="Filter wallet category" className={headerClass} value={categoryFilter} onChange={e=>{play(false);setCategoryFilter(e.target.value);setSelected('');setSelectedEdge(null);setIsolate(false);}}><option value="ALL">All categories</option>{colorLegend.map(({role,name})=><option key={role} value={role}>{name}</option>)}</select></label>
+  <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>{setLookup("");setSearch(e.target.value)}} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setMaximum("");setMinimum("");setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  {lookup&&<p className="px-4 text-xs text-amber-200" role="status">{lookup}</p>}
+  <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-4 py-3 text-xs text-slate-300"><label className="flex flex-wrap items-center gap-2">Wallet category <select aria-label="Filter wallet category" className={headerClass} value={categoryFilter} onChange={e=>{seek(null);setCategoryFilter(e.target.value);setSelected('');setSelectedEdge(null);setIsolate(false);}}><option value="ALL">All categories</option>{colorLegend.map(({role,name})=><option key={role} value={role}>{name}</option>)}</select></label>
     <label>Minimum {asset==='ALL'?'amount':asset} <input aria-label="Minimum transfer amount" className={headerClass+" w-32"} type="number" min="0" step="any" placeholder={asset==='ALL'?'Select asset':'Any'} disabled={asset==='ALL'} value={minimum} onChange={e=>{seek(null);setMinimum(e.target.valueAsNumber<0?'':e.target.value)}}/></label>
+    <label>Maximum {asset==='ALL'?'amount':asset} <input aria-label="Maximum transfer amount" className={headerClass+" w-32"} type="number" min="0" step="any" placeholder={asset==='ALL'?'Select asset':'Any'} disabled={asset==='ALL'} value={maximum} onChange={e=>{seek(null);setMaximum(e.target.valueAsNumber<0?'':e.target.value)}}/></label>
     <label>Review score <select aria-label="Transfer review score" className={headerClass} value={score} onChange={e=>{seek(null);setScore(e.target.value)}}>
       <option value="">All scores</option><option value="0">Scored only</option><option value="30">30+</option><option value="70">70+</option><option value="unknown">Unscored</option>
     </select></label>
-    <button className="secondary-button" onClick={()=>{seek(null);setMinimum('');setScore('');setAsset('ALL');setCategoryFilter('ALL')}}>Clear graph filters</button>
+    <button className="secondary-button" onClick={()=>{seek(null);setFolded([]);setLookup('');setMaximum('');setMinimum('');setScore('');setAsset('ALL');setCategoryFilter('ALL')}}>Clear graph filters</button>
     {!scoped.length&&<span role="status">No transfers in this view</span>}
   </div>
-  <details open={cluster==='category'} className="border-b border-slate-800 px-4 py-2 text-xs text-slate-300">
-    <summary className="cursor-pointer text-cyan-100">Wallet color key · {colorLegend.length} categories</summary>
+  <section className="cs-spectrum border-b border-slate-800 px-4 py-2 text-xs text-slate-300">
+    <strong className="text-cyan-100">Wallet color key · {colorLegend.length} categories</strong>
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" aria-label="Wallet color categories">{colorLegend.map(({role,name,color})=><button key={role} aria-pressed={categoryFilter===role} onClick={()=>{seek(null);setCategoryFilter(categoryFilter===role?"ALL":role)}} className="aria-pressed:underline inline-flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 rounded-full border" style={{borderColor:'rgb('+color.map(v=>Math.round(v*255)).join(',')+')',background:'rgba('+color.map(v=>Math.round(v*255)).join(',')+',.3)'}}/>{name}</button>)}</div>
+    {cluster==='category'&&<div className="cs-folds" aria-label="Category visibility">
+      {colorLegend.filter(c=>groupSizes.has(c.role)).map(({role,name})=>
+        <button key={role} aria-expanded={!hiddenRoles.has(role)} onClick={()=>{
+          seek(null);setFolded(old=>old.includes(role)?old.filter(r=>r!==role):[...old,role]);
+        }}>{hiddenRoles.has(role)?'＋ Expand':'− Collapse'} {name} ({groupSizes.get(role)})</button>)}
+      <small>Counts cover loaded wallets. Collapsing hides members and their transfers from replay, calculations and exports. The root stays visible.</small>
+    </div>}
     <p className="mt-2 text-slate-400">Registry labels where available. Unlabelled wallets use transfer direction in the loaded graph. Colors do not establish identity or risk.</p>
-  </details>
+  </section>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
   <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px]"><div className="orbit-stage relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[clamp(400px,65svh,590px)] sm:h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
     const box=event.currentTarget.getBoundingClientRect();

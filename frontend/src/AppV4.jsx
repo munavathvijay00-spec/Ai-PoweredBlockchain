@@ -156,7 +156,13 @@ function Investigation() {
 
 function NetworkScene({ investigation }) {
   const [paused, setPaused] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true);
-  return <figure className={'cs-scene'+(paused?' is-paused':'')+(investigation?' is-case':'')}>
+  function tilt(event){
+    if(paused||event.pointerType!=='mouse')return;
+    const scene=event.currentTarget,box=scene.getBoundingClientRect();
+    scene.style.setProperty('--spin',((event.clientX-box.left)/box.width-.5)*32+'deg');
+    scene.style.setProperty('--rise',(.5-(event.clientY-box.top)/box.height)*24+'deg');
+  }
+  return <figure onPointerMove={tilt} onPointerLeave={({currentTarget:scene})=>{scene.style.removeProperty('--spin');scene.style.removeProperty('--rise')}} className={'cs-scene'+(paused?' is-paused':'')+(investigation?' is-case':'')}>
     <svg viewBox="0 0 540 300" aria-hidden="true" focusable="false">
       <defs>
         <radialGradient id="cs-corona">
@@ -176,7 +182,7 @@ function NetworkScene({ investigation }) {
           d={`M-120 ${144+i*3} C110 ${320-i*6} 135 ${10+i*5} 284 ${146+i} S475 ${208-i*6} 675 ${16+i*4}`}/>)}
       </g>
       {Array.from({length:84},(_,i)=><circle key={i} cx={(i*149)%540} cy={(i*i*43+21*i)%299} r={i%8===0?1.5:.7} fill="#d9f8ff" opacity={.22+i%6*.09}/>)} 
-      <g transform="translate(279 145)">
+      <g transform="translate(279 145)"><g className="cs-parallax">
         <circle r="208" fill="url(#cs-corona)"/>
         {[85,107,112,141,178,215].map((r,i)=><circle key={r} r={r} fill="none" stroke="#86deff" strokeWidth={i===2?3:.7} strokeDasharray={i%2?'2 6':'1 0'} opacity={i<3?.32:.13}/>)}
         <g className="cs-rotate">
@@ -198,6 +204,7 @@ function NetworkScene({ investigation }) {
           <path d="M0 35L44 10 0 77Z" fill="#775fee"/>
         </g>
       </g>
+      </g>
     </svg>
     <button type="button" className="cs-motion" onClick={()=>setPaused(value=>!value)} aria-label={paused?'Play decorative simulation':'Pause decorative simulation'}>
       <span aria-hidden="true">{paused?'▶':'Ⅱ'}</span> {paused?'Play':'Pause'} simulation
@@ -206,6 +213,7 @@ function NetworkScene({ investigation }) {
 }
 
 export default function AppV4() {
+  const [demo,setDemo]=useState(false);
   const [workspace, setWorkspace] = useState('monitor');
   const areas = [
     { id: 'monitor', index: '01', title: 'Network monitor', description: 'Live transaction review' },
@@ -257,19 +265,23 @@ export default function AppV4() {
             <strong>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</strong>
           </div>
           <div className="cs-topbar-meta"><span className="cs-topbar-dot" aria-hidden="true" /> Ethereum mainnet <span className="cs-topbar-divider" /> Research prototype</div>
-        <StudioNav workspace={workspace} setWorkspace={setWorkspace}/></header>
+        <StudioNav demo={demo} setDemo={setDemo} workspace={workspace} setWorkspace={setWorkspace}/></header>
         <div className="cs-mobile-navigation" aria-label="Workspace navigation">
           {areas.map(area => <button key={area.id} type="button" className={workspace === area.id ? 'cs-mobile-active' : ''} aria-current={workspace === area.id ? 'page' : undefined} onClick={() => setWorkspace(area.id)}>{area.title}</button>)}
         </div>
         <div id="cs-workspace" className="cs-workspace" tabIndex={-1}>
           <ConnectionNotice/>
-          <div className="cs-page-intro">
+          <div className="cs-page-intro cs-stage">
             <div>
               <p className="cs-overline">CHAINSCOPE  <span aria-hidden="true">/</span> {workspace === 'monitor' ? 'LIVE OBSERVATION' : 'CASE WORKSPACE'}</p>
               <h1>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</h1>
               <p>{workspace === 'monitor'
                 ? 'Track transfers, spot unusual activity and verify the source transactions.'
                 : 'Trace transfers between wallets and verify them against source records.'}</p>
+              {workspace==='monitor'&&<div className="cs-launch">
+                <button onClick={()=>setDemo(true)}>▷ Trace a sample transfer</button>
+                <button onClick={()=>setWorkspace('investigate')}>Explore a wallet ↗</button>
+              </div>}
             </div>
             <NetworkScene investigation={workspace === 'investigate'} />
             <span className="cs-intro-tag">{workspace === 'monitor' ? 'Ethereum  /  Mainnet' : 'Observed transfers only'}</span>

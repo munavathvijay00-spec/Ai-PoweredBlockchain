@@ -77,11 +77,13 @@ function createRenderer(gl){
       vec2 uv = gl_PointCoord * 2.0 - 1.0;
       float radius = length(uv);
       if (radius > 1.0) discard;
-      float core = 1.0 - smoothstep(0.46, 0.55, radius);
-      float halo = 0.36 * (1.0 - smoothstep(0.48, 1.0, radius));
-      float shine = 1.0 - smoothstep(0.0, 0.22, length(uv + vec2(0.14,0.18)));
-      vec3 tint = c * (0.90 - 0.24 * uv.y) + vec3(0.42 * shine + 0.13 * smoothstep(0.32,0.51,radius));
-      gl_FragColor = vec4(tint, max(core, halo));
+      float core = 1.0 - smoothstep(0.46, 0.525, radius);
+      float halo = 0.32 * (1.0 - smoothstep(0.45, 1.0, radius));
+      float rim = smoothstep(0.31,0.49,radius);
+      vec2 light = (uv + vec2(.16,.21))*vec2(.78,1.5);
+      float shine = 1.0-smoothstep(.035,.18,length(light));
+      vec3 glass = c*(.64-.52*uv.y+.53*rim) + vec3(.67*shine+.25*rim*rim);
+      gl_FragColor = vec4(mix(c,glass,core), max(core*.97,halo));
     }`;
   const points = program(gl,
     'attribute vec2 xy; attribute float size; attribute vec3 color; varying vec3 c; void main(){gl_Position=vec4(xy,0.,1.);gl_PointSize=size;c=color;}',
@@ -475,16 +477,16 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  const currentEdge=scoped.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:scoped.filter(e=>e.to===selected).length,outgoing:scoped.filter(e=>e.from===selected).length,peers:new Set(scoped.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[scoped,selected]);
  return <section ref={shell} className={'cs-universe overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]'+(wide?' cs-wide':'')}>
-  <div className="cs-tools">
-    <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}>{wide?'Exit fullscreen':'Fullscreen'}</button>
+  <div className="cs-tools orbit-tools">
+    <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}><span aria-hidden="true">⛶　</span>{wide?'Exit fullscreen':'Fullscreen'}</button>
     <button aria-pressed={cluster} onClick={()=>setCluster(!cluster)}>{cluster?'Radial layout':'Cluster by hub'}</button>
     <Tools {...{edges:scoped,root,addresses,selected,ai,sample,path,start,end,setStart:setSource,setEnd,capture:save,open,setOpen:name=>{if(sample)play(false);setOpen(name)}}}/>
   </div>
   <History {...{rows:timeline.rows,mode:timeline.mode,count,seek,playing,toggle,speed,setSpeed}}/>
   {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
-  <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px]"><div className="relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[clamp(400px,65svh,590px)] sm:h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
+  <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px]"><div className="orbit-stage relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[clamp(400px,65svh,590px)] sm:h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
     const box=event.currentTarget.getBoundingClientRect();
     const hit=projected.current.filter(p=>visibleSet.has(p.id)&&Math.hypot(p.x-event.clientX+box.left,p.y-event.clientY+box.top)<=Math.max(10,p.hitRadius||0)).sort((a,b)=>b.depth-a.depth)[0];
     if(hit&&onExpandAddress&&!expandingAddress&&hit.id!==root&&!expandedAddresses.includes(hit.id))onExpandAddress(hit.id);

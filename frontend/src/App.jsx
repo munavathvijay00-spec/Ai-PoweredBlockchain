@@ -216,9 +216,6 @@ export default function App({ embedded = false }) {
   const status = statusMeta(freshness);
   const checkpointAge = coverage?.ingestion_health?.checkpoint_age_seconds;
   const latestIndexedBlock = coverage?.ingestion_health?.checkpoint_block || browser?.newest_block || null;
-  const flaggedCount = Number(stats?.flagged_transactions || 0);
-  const highReviewCount = Number(stats?.high_risk_transactions || 0);
-  const criticalCount = Number(stats?.critical_transactions || 0);
   const distinctBlocks = Number(browser?.distinct_blocks || 0);
   const pageDistinctBlocks = Number(browser?.page_distinct_blocks || 0);
   const singleBlockPopulation = Number(browser.total || 0) > 0 && distinctBlocks === 1;
@@ -234,8 +231,19 @@ export default function App({ embedded = false }) {
         {(freshness !== 'live' || browserError) && <div className="cs-freshness-alert" role="status" aria-live="polite"><div><strong>Evidence stream: {status.label.toLowerCase()}</strong><p>{coverageError ? 'Coverage verification failed. Previous records may be cached; live indexing is not confirmed.' : freshness === 'stale' ? 'The last indexed checkpoint is outside the expected live window. Treat displayed transactions as historical evidence.' : freshness === 'delayed' ? 'The indexer checkpoint is delayed. Recent transfers may not yet be represented.' : 'Live chain coverage has not been verified. Do not interpret an empty list as zero network activity.'}{browserError ? ` Transaction retrieval failed: ${browserError}` : ''}</p><small>Checkpoint age: {ageLabel(checkpointAge)} · Retained records are not complete chain history.</small></div><button type="button" className="workspace-chip" onClick={() => setBrowserRefresh(value => value + 1)}>Retry records</button></div>}
 
         {view === 'transactions' && <div className="space-y-6">
+          <section className="orbit-pulse" aria-label="Investigation pulse">
+            <header><h2>Investigation pulse</h2><span className={status.text}><i className={status.dot}/>{status.label} · checkpoint {ageLabel(checkpointAge)}</span></header>
+            <dl>{[
+              ['Latest block',latestIndexedBlock||null,'#83efff'],
+              ['Filtered',browserVerifiedAt||hasRetainedRows?browser.total:null,'#9ebaff'],
+              ['Flagged',stats?.flagged_transactions,'#dab0ff'],
+              ['High review',stats?.high_risk_transactions,'#ffb281'],
+              ['Critical',stats?.critical_transactions,'#ff829e']
+            ].map(([label,value,color])=><div key={label} style={{'--metric':color}}>
+              <dt>{label}</dt><dd>{value==null?'—':<Count value={Number(value)}/>}</dd>
+            </div>)}</dl>
+          </section>
           <Activity rows={browser.transactions||[]} updated={lastUpdate}/>
-          <section className="overflow-hidden rounded-xl border border-sky-400/15 bg-gradient-to-r from-sky-400/[0.07] via-[#172338] to-violet-400/[0.06]" aria-label="Investigation pulse"><div className="flex flex-col gap-4 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"><div className="min-w-0"><div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${status.dot}`} /><span className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-300">Investigation Pulse</span></div><p className="mt-2 text-sm text-slate-400">Ethereum evidence stream · triage-first analyst workspace</p></div><div className="grid grid-cols-2 gap-x-7 gap-y-3 sm:grid-cols-5"><div><p className="text-[10px] uppercase tracking-wider text-slate-500">Latest block</p><p className="mt-1 font-mono text-sm font-semibold text-white">{latestIndexedBlock ? <Count value={Number(latestIndexedBlock)}/> : '—'}</p></div><div><p className="text-[10px] uppercase tracking-wider text-slate-500">Filtered</p><p className="mt-1 text-sm font-semibold text-sky-300"><Count value={Number(browser.total||0)}/></p></div><div><p className="text-[10px] uppercase tracking-wider text-slate-500">Flagged</p><p className="mt-1 text-sm font-semibold text-amber-300"><Count value={flaggedCount}/></p></div><div><p className="text-[10px] uppercase tracking-wider text-slate-500">High review</p><p className="mt-1 text-sm font-semibold text-orange-300">{highReviewCount.toLocaleString()}</p></div><div><p className="text-[10px] uppercase tracking-wider text-slate-500">Critical</p><p className="mt-1 text-sm font-semibold text-red-300">{criticalCount.toLocaleString()}</p></div></div><div className="shrink-0 text-left xl:text-right"><p className={`text-sm font-semibold ${status.text}`}>{status.label}</p><p className="mt-1 text-xs text-slate-500">checkpoint {ageLabel(checkpointAge)}</p></div></div></section>
 
           <StatsBar stats={stats} coverage={coverage} onMetric={handleMetric} />
           <TransactionBrowserControls search={search} setSearch={v => updateFilter(setSearch, v)} minRisk={minRisk} setMinRisk={v => updateFilter(setMinRisk, v)} maxRisk={maxRisk} setMaxRisk={v => updateFilter(setMaxRisk, v)} minValue={minValue} setMinValue={v => updateFilter(setMinValue, v)} maxValue={maxValue} setMaxValue={v => updateFilter(setMaxValue, v)} sort={sort} setSort={v => updateFilter(setSort, v)} pageSize={pageSize} setPageSize={setPageSize} page={page} totalPages={totalPages} onPage={setPage} onReset={resetFilters} onExport={exportCurrent} onQueue={applyQueue} />

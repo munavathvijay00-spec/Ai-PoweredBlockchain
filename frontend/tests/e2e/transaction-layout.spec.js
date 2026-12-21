@@ -70,6 +70,10 @@ test('compact navigation, transaction evidence and presentation guide', async ({
   await page.getByRole('button',{name:'Show context +'}).first().click();
   await expect(page.getByRole('table').getByRole('link',{name:'Verify on Etherscan'})).toHaveAttribute('href','https://etherscan.io/tx/'+tx.hash);
   await page.getByRole('button',{name:'Hide context −'}).click();
+  const search=page.getByRole('textbox',{name:/Search transaction hash/});
+  await search.fill(tx.from_address);
+  await page.getByRole('button',{name:'Remove Search filter'}).click();
+  await expect(search).toHaveValue('');
   await page.getByRole('button',{name:'Hide sidebar'}).click();
   await expect(page.getByRole('navigation',{name:'Compact workspace'})).toBeVisible();
   await page.getByRole('button',{name:'Present',exact:true}).click();

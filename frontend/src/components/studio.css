@@ -134,3 +134,8 @@ body:has(.cs-wide,.cs-demo) :is(.trace-guide,.trace-dock){display:none}
  .trace-guide button,.trace-dock button,.cs-ledger-row{transition:background-color .2s}
 }
 @keyframes trace-spin{to{transform:rotate(360deg)}}
+
+.trace-filters{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.trace-filters button{background:#102939;border:1px solid #28596c;border-radius:22px;color:#aff4f5;padding:8px 14px;min-height:40px;font-size:13px;max-width:100%;overflow-wrap:anywhere}
+.trace-filters button:hover{background:#1b4259}
+.trace-filters strong{font:12px ui-monospace,monospace;margin:0 5px}

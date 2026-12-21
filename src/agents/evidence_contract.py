@@ -304,5 +304,5 @@ def render_validated_payload(payload: dict[str, Any]) -> str:
         if text and refs:
             rendered_claims.append(f"{text} [{', '.join(refs)}].")
     # Free-form caveats can smuggle uncited facts into an otherwise valid response.
-    uncertainty = "These observations do not establish ownership, intent or wrongdoing."
+    uncertainty = "These observations are not proof of wrongdoing and do not establish ownership or intent."
     return " ".join(part for part in [rendered_summary, " ".join(rendered_claims), uncertainty] if part)

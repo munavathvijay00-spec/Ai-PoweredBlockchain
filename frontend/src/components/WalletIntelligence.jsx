@@ -65,7 +65,9 @@ export default function WalletIntelligence({wallet,result,loading}){
   const findings=contract?.findings||[];
   const [selection,select]=useState('');
   const current=findings.find(f=>f.finding_id===selection)||findings[0];
-  if(!q)return <div className="wi-panel" role="status">{loading?'Checking wallet history and evidence…':'Wallet analysis unavailable. Graph evidence remains separate.'}</div>;
+  const claim=current&&result?.ai_used&&result.claims?.find(c=>c.finding_ids?.includes(current.finding_id));
+  const review=claim?.text?.match(/(?:^|\.\s+)((?:Check|Compare)\s+.+)$/i)?.[1];
+  if(!q||!contract)return <div className="wi-panel" role="status">{loading?'Checking wallet history and evidence…':'Wallet analysis unavailable. Graph evidence remains separate.'}</div>;
   return <section className="wi-panel" aria-label="Wallet intelligence">
     <header className="wi-head"><div><b>CHAINSCOPE / ANALYSIS</b><h2>Wallet intelligence</h2></div>
       <div className="wi-links">{['Evidence','Ask','Data quality'].map(x=><button key={x} aria-pressed={tab===x} onClick={()=>setTab(x)}>{x}</button>)}</div>
@@ -82,15 +84,15 @@ export default function WalletIntelligence({wallet,result,loading}){
       </article>
       <Baseline model={result.behavior}/>
       <article>
-        <div className="wi-head"><b>03 / Explanation</b><small>{result.ai_used?'AI · '+result.model:'Rules only'}</small></div>
+        <div className="wi-head"><b>03 / Explanation</b><small>{claim?'AI · '+(result.model||result.provider):'Rules only'}</small></div>
         {current?<><select aria-label="Inspect finding" value={current.finding_id} onChange={e=>select(e.target.value)}>
           {findings.map(f=><option key={f.finding_id} value={f.finding_id}>{f.finding_id} · {f.title}</option>)}</select>
-          <p>{current.explanation}</p>
+          <p>{claim&&!review?claim.text:current.explanation}</p>
           {Object.entries(current.details||{}).filter(([,v])=>typeof v==='number').slice(0,4).map(([k,v])=><div className="wi-row" key={k}><span>{human(k)}</span><strong>{v}</strong></div>)}
           <Sources hashes={current.transaction_hashes.slice(0,3)}/>
-          {result.ai_used&&result.claims.filter(c=>c.finding_ids.includes(current.finding_id)).slice(0,1).map(c=><p key={c.text}>AI summary · {c.text}</p>)}
+          {review&&<p className="mt-3 border-l-2 border-cyan-400 pl-3"><strong>What to check</strong><br/>{review}</p>}
         </>:<p>No supported pattern in the current sample. This does not establish safety.</p>}
-        <small>{human(result.mode)} · Explore source records before drawing conclusions.</small>
+        <small>{claim?human(result.mode):"Calculated from observed transfers"} · Explore source records before drawing conclusions.</small>
       </article>
     </div>}
     {tab==='Data quality'&&<div className="wi-quality">

@@ -10,6 +10,15 @@ function graph(n) {
 }
 for(const count of [100,500,1000]) {
   test('canonical Investigate can render '+count+' synthetic wallet nodes',async ({page})=>{
+    await page.addInitScript(()=>{
+      for(const [type,method] of [[WebGLRenderingContext,'clear'],[CanvasRenderingContext2D,'clearRect']]){
+        const original=type.prototype[method];
+        type.prototype[method]=function(...args){
+          this.canvas.frames=(this.canvas.frames||0)+1;
+          return original.apply(this,args);
+        };
+      }
+    });
     await page.route('**/api/**',route=>{
       const url=route.request().url();
       let body={};
@@ -23,6 +32,21 @@ for(const count of [100,500,1000]) {
     await page.getByRole('textbox',{name:'Ethereum wallet address'}).fill(ROOT);
     await page.getByRole('button',{name:'Investigate wallet'}).click();
     await expect(page.getByText(count+' wallets', {exact:false})).toBeVisible({timeout:30000});
-    await expect(page.getByLabel('Interactive 3D wallet bubbles')).toBeVisible({timeout:30000});
+    const canvas=page.getByLabel('Interactive 3D wallet bubbles');
+    await canvas.scrollIntoViewIfNeeded();
+    const frames=()=>canvas.evaluate(el=>el.frames||0);
+    await expect.poll(frames).toBeGreaterThan(1);
+    if(count!==500)return;
+    await page.getByRole('button',{name:'Pause motion',exact:true}).click();
+    await canvas.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(450);
+    const paused=await frames();
+    await page.waitForTimeout(350);
+    expect(await frames()).toBe(paused);
+    await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+    await expect.poll(frames).toBeGreaterThan(paused);
+    await page.getByRole('button',{name:'Animate graph',exact:true}).click();
+    await canvas.scrollIntoViewIfNeeded();
+    await expect.poll(frames).toBeGreaterThan(paused+3);
   });
 }

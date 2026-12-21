@@ -17,6 +17,17 @@ from src.ml.wallet_profile import observations, prepare, profile
 CUTOFF = 95
 
 
+def _through_target(rows, target):
+    # Filter before deduplication so future copies cannot hide historical events.
+    for row in rows:
+        try:
+            block = int(str(row.get("block_number")))
+        except (TypeError, ValueError):
+            continue
+        if 0 < block <= target:
+            yield row
+
+
 def evaluate(cases):
     seen, skipped, scored = set(), Counter(), []
     for case in cases:
@@ -27,8 +38,7 @@ def evaluate(cases):
                 type(label) is not int or label not in (0, 1) or not case["source"].strip()):
             raise ValueError("Require unique wallets, block numbers, binary labels and sources")
         seen.add(wallet)
-        rows, _ = prepare(wallet, case["rows"])
-        rows = [r for r in rows if r["block_number"] and r["block_number"] <= target]
+        rows, _ = prepare(wallet, list(_through_target(case["rows"], target)))
         if not any(r["block_number"] == target for r in rows):
             skipped["missing_target"] += 1
             continue

@@ -83,27 +83,34 @@ function createRenderer(gl){
   const sphereFragment = `
     precision mediump float;
     varying vec3 c;
+    varying float spriteSize;
+    uniform float pixelRatio;
     void main() {
       vec2 uv = gl_PointCoord * 2.0 - 1.0;
       float radius = length(uv);
       if (radius > 1.0) discard;
-      float core = 1.0 - smoothstep(0.46, 0.525, radius);
-      float halo = 0.32 * (1.0 - smoothstep(0.45, 1.0, radius));
-      float rim = smoothstep(0.31,0.49,radius);
-      vec2 light = (uv + vec2(.16,.21))*vec2(.78,1.5);
-      float shine = 1.0-smoothstep(.035,.18,length(light));
-      vec3 glass = c*(.64-.52*uv.y+.53*rim) + vec3(.67*shine+.25*rim*rim);
-      gl_FragColor = vec4(mix(c,glass,core), max(core*.97,halo));
+      float core = 1.0 - smoothstep(0.49, 0.535, radius);
+      float halo = 0.13 * (1.0 - smoothstep(0.50, 0.86, radius));
+      float rim = smoothstep(0.36,0.49,radius);
+      vec2 light = (uv + vec2(.17,.22))*vec2(.86,1.5);
+      float shine = 1.0-smoothstep(.045,.23,length(light));
+      // Dark interior, luminous thin rim, and offset reflection on glass.
+      vec3 glass = c*(.22+.12*(1.0-uv.y)+.70*rim) + vec3(.22*shine+.08*rim);
+      float alpha=core*(.55+.39*rim+.12*shine);
+      float bubble=step(10.5,spriteSize/pixelRatio);
+      vec3 tint=mix(c,mix(c,glass,core),bubble);
+      float opacity=mix(1.0-smoothstep(.28,.83,radius),max(alpha,halo),bubble);
+      gl_FragColor = vec4(tint,opacity);
     }`;
   const points = program(gl,
-    'attribute vec2 xy; attribute float size; attribute vec3 color; varying vec3 c; void main(){gl_Position=vec4(xy,0.,1.);gl_PointSize=size;c=color;}',
+    'attribute vec2 xy; attribute float size; attribute vec3 color; varying vec3 c; varying float spriteSize; void main(){gl_Position=vec4(xy,0.,1.);gl_PointSize=size;c=color;spriteSize=size;}',
     sphereFragment);
 
   const lines=program(gl,'attribute vec2 xy;attribute vec4 color;varying vec4 c;void main(){gl_Position=vec4(xy,0.,1.);c=color;}','precision mediump float;varying vec4 c;void main(){gl_FragColor=c;}');
   return {points,lines,buffer:gl.createBuffer(),rings:gl.createBuffer(),
     lineXY:gl.getAttribLocation(lines,'xy'),lineColor:gl.getAttribLocation(lines,'color'),
     pointXY:gl.getAttribLocation(points,'xy'),pointColor:gl.getAttribLocation(points,'color'),
-    pointSize:gl.getAttribLocation(points,'size')};
+    pointSize:gl.getAttribLocation(points,'size'),pixelRatio:gl.getUniformLocation(points,'pixelRatio')};
 }
 const EMPTY_LIST=Object.freeze([]),EMPTY_CONTEXT=Object.freeze({});
 const headerClass='min-w-0 max-w-full rounded-xl border border-slate-700 bg-[#0b1525] px-3 py-2 text-xs text-slate-200';
@@ -231,7 +238,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      edge,from:index.get(edge.from),to:index.get(edge.to),
      color:highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20]
    }));
-   let geometryKey='',pts=[],particleEdges=[];
+   let geometryKey='',pts=[],particleEdges=[],focusedWallets=new Set();
    let quality=1,slowFrames=0,fastFrames=0;
    let previousDraw=0;
    const pointSize=gl?gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]:Infinity;
@@ -341,6 +348,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      if(rebuild){
        edgeLines.length=0;
        const eligible=[];
+       focusedWallets=new Set([root,focusId]);
        for(const entry of edgesToDraw){
          const {edge,from,to,color}=entry;
          const a=pts[from],b=pts[to];
@@ -353,6 +361,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
            edgeLines.push(start.x/w*2-1,1-start.y/h*2,...color,opacity,end.x/w*2-1,1-end.y/h*2,...color,opacity);
            start=end;
          }
+         if(active){focusedWallets.add(edge.from);focusedWallets.add(edge.to);}
          if(highlight.size?active:!focusId||active)eligible.push({...entry,a,b,active,seed:(from*31+to*17)%101});
        }
        // Sample uniformly across eligible transfers, preserving every line and
@@ -398,7 +407,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
        if(!visibleSet.has(id))continue;
        const {color,phase}=palette.get(id);
        const pulse=motion?Math.sin(timestamp*.0021+phase):0;
-       values.push(p.x/w*2-1,1-p.y/h*2,Math.min(pointSize,p.size*dpr*(id===hovered?.id?2.65:2.14)*(1+.105*pulse)),...color);
+       // Keep identity hues, with quieter unrelated wallets during inspection.
+       const tint=(focusId||highlight.size)&&!focusedWallets.has(id)?color.map(v=>.15+.34*v):color;
+       values.push(p.x/w*2-1,1-p.y/h*2,Math.min(pointSize,p.size*dpr*(id===hovered?.id?2.65:2.14)*(1+.065*pulse)),...tint);
        // Keep identity color inside each ring, including on selection.
        if(id===selected||id===root||id===hovered?.id||nodeContext[id]?.entityLabels?.length){
          const ring=id===selected?[1,.72,.28]:id===root?[.4,.91,1]:id===hovered?.id?[1,1,1]:[.26,1,.67];
@@ -458,16 +469,17 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
          ctx.globalAlpha=1;
          ctx.beginPath();
          if(r>3*dpr){
-           const glass=ctx.createRadialGradient(x-r*.3,y-r*.35,0,x,y,r);
-           glass.addColorStop(0,'#f5ffff');glass.addColorStop(.34,rgb(values,i+3));
-           glass.addColorStop(.88,rgb(values,i+3));glass.addColorStop(1,'#c1eeff');
-           ctx.fillStyle=glass;
+           const tint=rgb(values,i+3);
+           const glass=ctx.createRadialGradient(x-r*.25,y-r*.30,0,x,y,r);
+           glass.addColorStop(0,'#6c819b');glass.addColorStop(.25,'#28384a');
+           glass.addColorStop(.70,'#101c2e');glass.addColorStop(.92,tint);glass.addColorStop(1,tint);
+           ctx.globalAlpha=.85;ctx.fillStyle=glass;
          }
          ctx.arc(x,y,r,0,Math.PI*2);
          ctx.fill();
        }
      }
-     if(gl&&values.length){gl.useProgram(renderer.points);gl.bindBuffer(gl.ARRAY_BUFFER,buf);upload(values);const p=renderer.pointXY,s=renderer.pointSize,c=renderer.pointColor;gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(s);gl.vertexAttribPointer(s,1,gl.FLOAT,false,24,8);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.POINTS,0,values.length/6);}
+     if(gl&&values.length){gl.useProgram(renderer.points);gl.uniform1f(renderer.pixelRatio,dpr);gl.bindBuffer(gl.ARRAY_BUFFER,buf);upload(values);const p=renderer.pointXY,s=renderer.pointSize,c=renderer.pointColor;gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(s);gl.vertexAttribPointer(s,1,gl.FLOAT,false,24,8);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.POINTS,0,values.length/6);}
 
      if(captureRef.current){
        const done=captureRef.current;captureRef.current=null;

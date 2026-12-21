@@ -64,18 +64,39 @@ function program(gl,vertex,fragment){
   }catch(error){gl.deleteProgram(p);throw error;}
   finally{if(vs)gl.deleteShader(vs);if(fs)gl.deleteShader(fs);}
 }
-// Address order makes the palette independent of transaction order and selection.
-function walletPalette(addresses) {
-  const palette = new Map();
-  [...addresses].sort().forEach((address, i) => {
-    const hue = (202 + i * 137.507764) % 360;
-    const floor = [.18, .32, .12][Math.floor(i / 13) % 3];
-    const channel = offset => {
-      const k = (offset + hue / 60) % 6;
-      return .98 - (.98 - floor) * Math.max(0, Math.min(k, 4 - k, 1));
+// Colors encode verified registry categories when available. For unlabelled
+// wallets, use only their observed transfer direction in the loaded graph.
+const walletTypes={
+  exchange:['Exchange',200],bridge:['Bridge',265],mixer:['Mixer',330],
+  protocol:['Protocol',170],sanctions:['Sanctions label',15],scam:['Scam label',0],
+  phishing:['Phishing label',35],exploit:['Exploit label',345],custodian:['Custodian',230],
+  service:['Service',82],contract:['Contract',285],other:['Other verified label',55],
+  mixed:['Multiple verified labels',310],sender:['Send only',152],
+  receiver:['Receive only',192],bidirectional:['Send & receive',115],isolated:['No observed transfers',215]
+};
+function walletPalette(addresses,edges,context) {
+  const directions=new Map();
+  for(const edge of edges){
+    directions.set(edge.from,(directions.get(edge.from)||0)|1);
+    directions.set(edge.to,(directions.get(edge.to)||0)|2);
+  }
+  const palette=new Map();
+  for(const address of addresses){
+    const labels=Array.isArray(context[address]?.entityLabels)?context[address].entityLabels:[];
+    const types=[...new Set(labels.map(label=>label?.entity_type).filter(type=>Object.hasOwn(walletTypes,type)))];
+    const role=types.length>1?'mixed':types[0]||['isolated','sender','receiver','bidirectional'][directions.get(address)||0];
+    const [name,baseHue]=walletTypes[role];
+    let hash=2166136261;
+    for(let i=0;i<address.length;i++)hash=Math.imul(hash^address.charCodeAt(i),16777619);
+    hash>>>=0;
+    const hue=(baseHue+360+(hash%17)-8)%360;
+    const floor=.28+(hash%7)*.04;
+    const channel=offset=>{
+      const k=(offset+hue/60)%6;
+      return .98-(.98-floor)*Math.max(0,Math.min(k,4-k,1));
     };
-    palette.set(address, {color:[channel(5),channel(3),channel(1)], phase:hue*Math.PI/180});
-  });
+    palette.set(address,{role,name,color:[channel(5),channel(3),channel(1)],phase:hue*Math.PI/180});
+  }
   return palette;
 }
 
@@ -95,8 +116,10 @@ function createRenderer(gl){
       vec2 light = (uv + vec2(.17,.22))*vec2(.86,1.5);
       float shine = 1.0-smoothstep(.045,.23,length(light));
       // Dark interior, luminous thin rim, and offset reflection on glass.
-      vec3 glass = c*(.22+.12*(1.0-uv.y)+.70*rim) + vec3(.22*shine+.08*rim);
-      float alpha=core*(.55+.39*rim+.12*shine);
+      float reflection=1.0-smoothstep(.03,.23,length((uv-vec2(.21,.26))*vec2(1.1,1.7)));
+      vec3 water=mix(vec3(.07,.17,.26),c,.21);
+      vec3 glass = water*(.68+.36*(1.0-uv.y)) + c*(.64*rim+.16*reflection) + vec3(.40*shine+.10*reflection+.09*rim);
+      float alpha=core*(.52+.40*rim+.14*shine);
       float bubble=step(10.5,spriteSize/pixelRatio);
       vec3 tint=mix(c,mix(c,glass,core),bubble);
       float opacity=mix(1.0-smoothstep(.28,.83,radius),max(alpha,halo),bubble);
@@ -125,6 +148,8 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
  const root=norm(rootAddress);
  const edges=useMemo(()=>transactions.filter(tx=>tx.from_address&&tx.to_address&&tx.hash).map((tx,i)=>({id:tx.hash+'-'+i,from:norm(tx.from_address),to:norm(tx.to_address),asset:String(tx.asset||'ETH').toUpperCase(),tx})),[transactions]);
  const addresses=useMemo(()=>[...new Set([...edges.flatMap(e=>[e.from,e.to]),...(root?[root]:[])])],[edges,root]);
+ const walletColors=useMemo(()=>walletPalette(addresses,edges,nodeContext),[addresses,edges,nodeContext]);
+ const colorLegend=useMemo(()=>[...new Map([...walletColors.values()].map(item=>[item.role,item])).values()],[walletColors]);
  const assets=useMemo(()=>['ALL',...[...new Set(edges.map(e=>e.asset))].sort()],[edges]);
  const [wide,setWide]=useState(false),[open,setOpen]=useState(''),[cluster,setCluster]=useState(false);
  const [cursor,setCursor]=useState(sample?1:null),[speed,setSpeed]=useState(1),[playing,play]=useState(sample&&motion);
@@ -216,7 +241,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,4,gl.FLOAT,false,24,8);
      gl.drawArrays(gl.LINES,0,count);
    };
-   const palette=walletPalette(addresses);
+   const palette=walletColors;
    const degree=new Map(),activityByWallet=new Map();
    const record=(id,edge,incoming)=>{
      degree.set(id,(degree.get(id)||0)+1);
@@ -323,7 +348,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
          const label=meta?.entityLabels?.[0];
          const identity=typeof label==='string'?label:label?.name||label?.label;
           const spark=history.map(e=>e.to===hovered.id?'▇':'▃').join('');
-         const summary=(identity?identity+'\n':'')+hovered.id+'\n\nIncoming  '+incoming+'     Outgoing  '+outgoing+'\n'+(meta?.maxRisk!=null?'Review score '+meta.maxRisk+' · ':'')+(hovered.id===selected&&balance&&!balance.unavailable?String(balance.balance_eth??balance.eth??'—')+' ETH':'Select for details')+'\n'+spark+'  IN ▇ OUT ▃';
+         const summary=(identity?identity+'\n':'')+hovered.id+'\n'+palette.get(hovered.id).name+'\n\nIncoming  '+incoming+'     Outgoing  '+outgoing+'\n'+(meta?.maxRisk!=null?'Review score '+meta.maxRisk+' · ':'')+(hovered.id===selected&&balance&&!balance.unavailable?String(balance.balance_eth??balance.eth??'—')+' ETH':'Select for details')+'\n'+spark+'  IN ▇ OUT ▃';
          if(card.textContent!==summary){
            card.textContent=summary;
            card.style.borderLeft='3px solid rgb('+palette.get(hovered.id).color.map(v=>Math.round(v*255)).join(',')+')';
@@ -514,7 +539,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
      document.removeEventListener('visibilitychange',sync);
      window.removeEventListener('resize',schedule);
      cancelAnimationFrame(raf);if(!gl||lost)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.rings);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
- },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible]);
+ },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible,walletColors]);
  const selectAt=event=>{
    if(!pointer.current)return;
    const dx=event.clientX-pointer.current.x,dy=event.clientY-pointer.current.y;
@@ -542,12 +567,17 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
   <History {...{rows:timeline.rows,mode:timeline.mode,count,seek,playing,toggle,speed,setSpeed}}/>
   {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
   <div className="orbit-controls flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Transaction flow · 3D</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
+  <details className="border-b border-slate-800 px-4 py-2 text-xs text-slate-300">
+    <summary className="cursor-pointer text-cyan-100">Wallet color key · {colorLegend.length} categories</summary>
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" aria-label="Wallet color categories">{colorLegend.map(({role,name,color})=><span key={role} className="inline-flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 rounded-full border" style={{borderColor:'rgb('+color.map(v=>Math.round(v*255)).join(',')+')',background:'rgba('+color.map(v=>Math.round(v*255)).join(',')+',.3)'}}/>{name}</span>)}</div>
+    <p className="mt-2 text-slate-400">Registry labels where available. Unlabelled wallets use transfer direction in the loaded graph. Colors do not establish identity or risk.</p>
+  </details>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
   <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px]"><div className="orbit-stage relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[clamp(400px,65svh,590px)] sm:h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
     const box=event.currentTarget.getBoundingClientRect();
     const hit=projected.current.filter(p=>visibleSet.has(p.id)&&Math.hypot(p.x-event.clientX+box.left,p.y-event.clientY+box.top)<=Math.max(10,p.hitRadius||0)).sort((a,b)=>b.depth-a.depth)[0];
     if(hit&&onExpandAddress&&!expandingAddress&&hit.id!==root&&!expandedAddresses.includes(hit.id))onExpandAddress(hit.id);
-  }} onPointerLeave={()=>{redraw.current();hoverPointer.current=null;}} onPointerDown={e=>{redraw.current();hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{redraw.current();if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-5rem)] rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300"><span className="sm:hidden">Drag to orbit · Tap a wallet · + / − to zoom</span><span className="hidden sm:inline">Drag to orbit · Scroll to zoom · Tap to focus · {sample?"Sample flows":"Double-click to expand"} · Particles show direction</span></p></div><div className="pointer-events-none absolute bottom-4 left-4 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · not risk</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
+  }} onPointerLeave={()=>{redraw.current();hoverPointer.current=null;}} onPointerDown={e=>{redraw.current();hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{redraw.current();if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-5rem)] rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300"><span className="sm:hidden">Drag to orbit · Tap a wallet · + / − to zoom</span><span className="hidden sm:inline">Drag to orbit · Scroll to zoom · Tap to focus · {sample?"Sample flows":"Double-click to expand"} · Particles show direction</span></p></div><div className="pointer-events-none absolute bottom-4 left-4 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · category and shade</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
    <aside className="cs-graph-inspector space-y-4 border-t border-slate-700 p-5 lg:border-l lg:border-t-0"><h3 className="text-lg font-semibold text-white">Evidence inspector</h3>{selected&&selectedVisible?<><p className="break-all font-mono text-xs text-cyan-300">{selected}</p><WalletCard id={selected} edges={scoped} context={nodeContext[selected]} sample={sample}/>{!sample&&<div className="rounded-xl border border-cyan-400/20 p-3"><p className="text-xs text-slate-400">Current ETH balance · provider query</p>{loading?<p>Loading balance…</p>:balance?.unavailable?<p className="text-amber-300">Provider unavailable</p>:balance?<p className="text-2xl font-semibold text-white">{Number(balance.balance_eth??balance.eth??0).toLocaleString(undefined,{maximumFractionDigits:8})} ETH</p>:<p>Not requested</p>}</div>}<div className="grid grid-cols-2 gap-2 text-sm text-slate-300"><p>Incoming: {metrics.incoming}</p><p>Outgoing: {metrics.outgoing}</p><p>Peers: {metrics.peers}</p></div>{selectedDetails.length>0&&<div className="space-y-2 border-t border-slate-700 pt-3"><p className="text-xs font-semibold uppercase tracking-widest text-slate-400">Select directed transfer · {selectedDetails.length} shown</p><div className="cs-edge-list">{selectedDetails.map(e=><button type="button" key={e.id} aria-pressed={currentEdge?.id===e.id} onClick={()=>setSelectedEdge(currentEdge?.id===e.id?null:e.id)} className={`cs-edge-choice ${currentEdge?.id===e.id?'cs-edge-choice-active':''}`}><span>{e.from===selected?'OUT →':'← IN'} · {e.asset}</span><span className="font-mono">{short(e.tx.hash)}</span></button>)}</div></div>}{currentEdge&&<div className="cs-edge-evidence" aria-live="polite"><p className="cs-section-kicker">SELECTED EDGE / SOURCE RECORD</p><p><strong>From</strong><span>{short(currentEdge.from)}</span></p><p><strong>To</strong><span>{short(currentEdge.to)}</span></p><p><strong>Asset</strong><span>{currentEdge.asset}</span></p><p><strong>Amount</strong><span>{amount(currentEdge)}</span></p><p><strong>Block</strong><span>{block(currentEdge)}</span></p>{!sample&&<a href={('https://etherscan.io/tx/'+currentEdge.tx.hash)} target="_blank" rel="noopener noreferrer">Verify transaction evidence ↗</a>}</div>}{onExpandAddress&&selected!==root&&!expandedAddresses.map(norm).includes(selected)&&<button type="button" disabled={Boolean(expandingAddress)} onClick={()=>onExpandAddress(selected)} className="primary-button w-full">Expand observed hop</button>}{!sample&&<a href={'https://etherscan.io/address/'+selected} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Verify on Etherscan ↗</a>}<button type="button" className="secondary-button w-full" onClick={()=>setIsolate(v=>!v)}>{isolate?'Show full graph':'Isolate wallet'}</button></>:<p className="text-sm text-slate-400">Select a bubble, then select a directed transfer to inspect its source record, amount and block.</p>}<p className="text-xs leading-5 text-slate-500">Arrows in this inspector indicate sender → recipient. Animated particles illustrate recorded direction, not live activity. Neither proximity nor risk implies ownership or wrongdoing.</p></aside>
   </div></section>;
 }

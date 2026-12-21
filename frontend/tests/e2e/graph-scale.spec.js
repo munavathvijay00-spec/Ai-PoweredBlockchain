@@ -3,7 +3,7 @@ const ROOT = '0x' + '1'.repeat(40);
 const addr = i => '0x' + i.toString(16).padStart(40,'0');
 function graph(n) {
   const addresses = [ROOT, ...Array.from({length:n-1},(_,i)=>addr(i+2))];
-  return {root:ROOT, nodes:addresses.map(id=>({id,verified_entities:[]})), edges:addresses.slice(1).map((target,i)=>({
+  return {root:ROOT, nodes:addresses.map((id,i)=>({id,verified_entities:i===1?[{entity_name:'Synthetic exchange',entity_type:'exchange'}]:i===2?[{entity_name:'Synthetic bridge',entity_type:'bridge'}]:[]})), edges:addresses.slice(1).map((target,i)=>({
     source:ROOT,target,tx_hash:'0x'+(i+1).toString(16).padStart(64,'0'),
     value:'0.1',asset:'ETH',category:'external'
   })),scope:'Synthetic test evidence',next_page_keys:{incoming:null,outgoing:null}};
@@ -40,6 +40,17 @@ for(const count of [100,500,1000]) {
     await page.getByRole('textbox',{name:'Ethereum wallet address'}).fill(ROOT);
     await page.getByRole('button',{name:'Investigate wallet'}).click();
     await expect(page.getByText(count+' wallets', {exact:false})).toBeVisible({timeout:30000});
+    const colorKey=page.getByText('Wallet color key · 4 categories',{exact:true});
+    await expect(colorKey).toBeVisible();
+    if(count===100){
+      await colorKey.click();
+      const categories=page.getByLabel('Wallet color categories');
+      await expect(categories).toContainText('Exchange');
+      await expect(categories).toContainText('Bridge');
+      await expect(categories).toContainText('Send only');
+      await expect(categories).toContainText('Receive only');
+      await colorKey.click();
+    }
     const canvas=page.getByLabel('Interactive 3D wallet bubbles');
     await canvas.scrollIntoViewIfNeeded();
     const frames=()=>canvas.evaluate(el=>el.frames||0);

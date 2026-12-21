@@ -1,6 +1,6 @@
 import WalletIntelligence from './components/WalletIntelligence';
 import {StudioNav} from './components/StudioNav';
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 const App = lazy(() => import('./App.jsx'));
 const UnifiedInvestigationGraph = lazy(() => import('./components/UnifiedInvestigationGraph.jsx'));
 
@@ -98,14 +98,21 @@ function ConnectionNotice(){
   return offline?<div role="status" className="trace-offline">Offline · Displayed records may be stale. Reconnect before retrying.</div>:null;
 }
 
-function Investigation() {
+function Investigation({ initialAddress, remember }) {
   const [attempt,setAttempt]=useState(0);
   const [states,setStates]=useState([]);
   function track(index,request,accept){
     const mark=status=>setStates(old=>old.map((s,i)=>i===index?status:s));
     return request.then(value=>{accept(value);mark('Received')},error=>{mark('Unavailable');throw error});
   }
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(initialAddress);
+  const started = useRef(false);
+  useEffect(() => {
+    if (initialAddress && !started.current) {
+      started.current = true;
+      investigate();
+    }
+  }, []);
   const [wallet, setWallet] = useState('');
   const [flow, setFlow] = useState(null);
   const [report, setReport] = useState(null);
@@ -115,10 +122,11 @@ function Investigation() {
   const [error, setError] = useState('');
 
   async function investigate(event) {
-    event.preventDefault();
+    event?.preventDefault();
     if(loading)return;
     const target = address.trim();
     if (!VALID.test(target)) { setError(/^0x[a-fA-F0-9]{64}$/.test(target)?'This looks like a transaction hash. Copy the 42-character From or To address instead.':'Enter a valid Ethereum address.'); return; }
+    remember(target.toLowerCase());
     setAttempt(n=>n+1);
     setStates(sources.map(()=>'Loading'));
     setLoading(true); setError(''); setWallet(target.toLowerCase()); setFlow(null); setReport(null); setCoverage(null); setCopilot(null);
@@ -139,11 +147,11 @@ function Investigation() {
   }
 
   return <div className="min-h-screen bg-[#0d1628] text-slate-100"><main className="platform-shell cs-investigate-main space-y-5 py-6">
-    <section className="panel-strong cs-search-panel p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">Address lookup</p><h2 className="mt-2 text-xl font-semibold text-white">Start an investigation</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Enter any Ethereum address to inspect observed activity, fund-flow connections and supporting evidence.</p></div><span className="cs-search-tag">MAINNET / ETH</span></div><form onSubmit={investigate} className="mt-5 flex flex-col gap-3 sm:flex-row"><input readOnly={loading} spellCheck={false} autoCapitalize="none" value={address} onChange={event => {setAddress(event.target.value);setError('')}} className="soft-input min-w-0 flex-1 font-mono" placeholder="0x… Ethereum wallet address" aria-label="Ethereum wallet address" autoComplete="off" spellCheck="false" /><button className="primary-button sm:min-w-44" disabled={loading}>{loading ? 'Building intelligence…' : states.includes('Unavailable')&&wallet===address.trim().toLowerCase()?'Retry investigation':'Investigate wallet'}</button></form>{error && <p role="alert" className="mt-3 text-sm text-amber-200">{error}</p>}</section>
+    <section className="panel-strong cs-search-panel p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">Address lookup</p><h2 className="mt-2 text-xl font-semibold text-white">Start an investigation</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">Enter any Ethereum address to inspect observed activity, fund-flow connections and supporting evidence.</p></div><span className="cs-search-tag">MAINNET / ETH</span></div><form onSubmit={investigate} className="mt-5 flex flex-col gap-3 sm:flex-row"><input readOnly={loading} spellCheck={false} autoCapitalize="none" value={address} onChange={event => {setAddress(event.target.value);setError('')}} className="soft-input min-w-0 flex-1 font-mono" placeholder="0x… Ethereum wallet address" aria-label="Ethereum wallet address" autoComplete="off" /><button className="primary-button sm:min-w-44" disabled={loading}>{loading ? 'Building intelligence…' : states.includes('Unavailable')&&wallet===address.trim().toLowerCase()?'Retry investigation':'Investigate wallet'}</button></form>{error && <p role="alert" className="mt-3 text-sm text-amber-200">{error}</p>}</section>
     {states.length>0&&<SourceProgress states={states}/>}
     {!wallet && <section className="cs-intro-steps" aria-label="Investigation process"><div className="cs-step"><span>01</span><strong>Find a wallet</strong><p>Search a valid Ethereum address to establish the investigation scope.</p></div><div className="cs-step"><span>02</span><strong>Inspect the network</strong><p>Review observed transfer paths, amounts, assets and connected addresses.</p></div><div className="cs-step"><span>03</span><strong>Verify evidence</strong><p>Open individual transaction references and check coverage limitations.</p></div></section>}
     {wallet && <WorkflowRail hasEvidence={Boolean(flow)} />}
-    {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">Evidence findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length || 0}</p></div></section>}
+    {wallet && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Investigation summary"><div className="panel p-4"><p className="eyebrow">Wallet</p><a href={`https://etherscan.io/address/${wallet}`} target="_blank" rel="noreferrer" className="mt-3 block font-mono text-sm text-cyan-300">{short(wallet)} ↗</a></div><div className="panel p-4"><p className="eyebrow">Native in</p><p className="mt-3 text-xl font-semibold text-emerald-300">{flow ? eth(flow.flow_summary?.observed_incoming_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Native out</p><p className="mt-3 text-xl font-semibold text-amber-200">{flow ? eth(flow.flow_summary?.observed_outgoing_wei) : '—'} ETH</p></div><div className="panel p-4"><p className="eyebrow">Token assets</p><p className="mt-3 text-xl font-semibold text-violet-200">{flow?.token_flow?.assets?.length ?? '—'}</p></div><div className="panel p-4"><p className="eyebrow">Evidence findings</p><p className="mt-3 text-xl font-semibold text-slate-100">{copilot?.claims?.length ?? '—'}</p></div></section>}
     {wallet && <WalletIntelligence key={attempt} wallet={wallet} result={copilot} loading={loading}/>}
     {wallet && <section className="cs-featured-graph" aria-label="Investigation graph workspace"><div className="cs-featured-graph-heading"><div><span className="cs-graph-eyebrow">NETWORK ANALYSIS</span><h2>Observed fund-flow network</h2></div><p>Connections represent recorded transfers, not common ownership.</p></div><Suspense fallback={<div className="panel p-6" role="status">Loading investigation graph…</div>}><UnifiedInvestigationGraph key={attempt} ai={copilot} wallet={wallet} fundFlow={flow} /></Suspense></section>}
     {wallet && <IntelligenceBrief wallet={wallet} flow={flow} report={report} coverage={coverage} copilot={copilot} />}
@@ -214,7 +222,29 @@ function NetworkScene({ investigation }) {
 
 export default function AppV4() {
   const [demo,setDemo]=useState(false);
-  const [workspace, setWorkspace] = useState('monitor');
+  const [workspace, changeWorkspace] = useState('monitor');
+  const [query,setQuery] = useState('');
+  const [initial,setInitial] = useState('');
+  const [recent,setRecent] = useState([]);
+  const [invalid,setInvalid] = useState(false);
+  const [unavailable,setUnavailable] = useState(false);
+  useEffect(()=>{
+    const controller = new AbortController();
+    async function check(){
+      try {
+        const r = await fetch('/workspace-status',{signal:controller.signal, cache:'no-store'});
+        if(r.status===204 || r.status===503) setUnavailable(r.status===503);
+      } catch { /* ConnectionNotice handles browser offline events. */ }
+    }
+    check();
+    const timer=setInterval(check,30000);
+    return ()=>{clearInterval(timer);controller.abort()};
+  },[]);
+  function setWorkspace(area){ if(area==='monitor')setInitial(''); changeWorkspace(area); }
+  function openWallet(value){
+    if(!VALID.test(value.trim())){setInvalid(true);return}
+    setInitial(value.trim()); changeWorkspace('investigate');
+  }
   const areas = [
     { id: 'monitor', index: '01', title: 'Network monitor', description: 'Live transaction review' },
     { id: 'investigate', index: '02', title: 'Wallet investigation', description: 'Trace observed fund flows' },
@@ -273,21 +303,30 @@ export default function AppV4() {
           <ConnectionNotice/>
           <div className="cs-page-intro cs-stage">
             <div>
-              <p className="cs-overline">CHAINSCOPE  <span aria-hidden="true">/</span> {workspace === 'monitor' ? 'LIVE OBSERVATION' : 'CASE WORKSPACE'}</p>
-              <h1>{workspace === 'monitor' ? 'Network monitor' : 'Wallet investigation'}</h1>
+              <p className="cs-overline">ETHEREUM  <span aria-hidden="true">/</span> {workspace === 'monitor' ? unavailable?'OFFLINE':'MAINNET' : 'CASE WORKSPACE'}</p>
+              <h1>{workspace === 'monitor' ? 'Trace a wallet' : 'Wallet investigation'}</h1>
               <p>{workspace === 'monitor'
-                ? 'Track transfers, spot unusual activity and verify the source transactions.'
+                ? 'Follow Ethereum transfers from the first connection to the source record.'
                 : 'Trace transfers between wallets and verify them against source records.'}</p>
+              {workspace==='monitor'&&!unavailable&&<>
+                <form className="cs-quick" onSubmit={e=>{e.preventDefault();openWallet(query)}}>
+                  <input aria-label="Search Ethereum wallets" placeholder="Paste a wallet address  ·  0x…" value={query} spellCheck={false} autoComplete="off" onChange={e=>{setQuery(e.target.value);setInvalid(false)}} aria-invalid={invalid}/>
+                  <button>Trace wallet ↗</button>
+                </form>
+                {invalid&&<p role="alert">Use a wallet address beginning with 0x followed by 40 hexadecimal characters.</p>}
+                {recent.length>0&&<div className="cs-recent">Recent {recent.map(id=><button key={id} title={id} onClick={()=>openWallet(id)}>{short(id)}</button>)}</div>}
+              </>}
               {workspace==='monitor'&&<div className="cs-launch">
                 <button onClick={()=>setDemo(true)}>▷ Trace a sample transfer</button>
-                <button onClick={()=>setWorkspace('investigate')}>Explore a wallet ↗</button>
+                {!unavailable&&<button onClick={()=>setWorkspace('investigate')}>Explore a wallet ↗</button>}
               </div>}
             </div>
             <NetworkScene investigation={workspace === 'investigate'} />
             <span className="cs-intro-tag">{workspace === 'monitor' ? 'Ethereum  /  Mainnet' : 'Observed transfers only'}</span>
           </div>
-          {workspace === 'investigate' && <Investigation />}
-          {workspace === 'monitor' && <div className="cs-monitor"><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded /></Suspense></div>}
+          {unavailable&&<section className="cs-outage" role="status"><strong>Live data unavailable</strong><p>Wallet lookups and network monitoring are paused. This page checks for recovery automatically.</p><button onClick={()=>setDemo(true)}>Open synthetic demo ↗</button></section>}
+          {!unavailable&&workspace === 'investigate' && <Investigation initialAddress={initial} remember={id=>setRecent(old=>[id,...old.filter(x=>x!==id)].slice(0,3))} />}
+          {!unavailable&&workspace === 'monitor' && <div className="cs-monitor"><h2 className="cs-monitor-title">Network monitor</h2><Suspense fallback={<div className="platform-shell" role="status">Loading network monitor…</div>}><App embedded /></Suspense></div>}
         </div>
         <footer className="cs-main-foot"><span>ChainScope / Research prototype</span><span>Review signals are not fraud verdicts.</span></footer>
       </div>

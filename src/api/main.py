@@ -196,7 +196,40 @@ async def _run_flagship_once(db):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting Blockchain Intelligence API")
-    db = await get_db()
+    app.state.data_unavailable = False
+    try:
+        db = await get_db()
+    except RuntimeError as exc:
+        if str(exc) != "PostgreSQL connection failed" or not FRONTEND_DIST.exists():
+            raise
+        app.state.data_unavailable = True
+        db_health_up.set(0)
+        logger.warning("Serving static workspace only while PostgreSQL is unavailable")
+
+        async def recover():
+            while True:
+                await asyncio.sleep(120)
+                try:
+                    recovered = await get_db()
+                except RuntimeError:
+                    continue
+                async with _connected(app, recovered):
+                    app.state.data_unavailable = False
+                    await asyncio.Event().wait()
+
+        retry = asyncio.create_task(recover())
+        try:
+            yield
+        finally:
+            retry.cancel()
+            await asyncio.gather(retry, return_exceptions=True)
+        return
+    async with _connected(app, db):
+        yield
+
+
+@asynccontextmanager
+async def _connected(app: FastAPI, db):
     db_health_up.set(1)
     current_settings = get_settings()
     background_tasks = [
@@ -256,6 +289,11 @@ async def observe_http(request: Request, call_next):
     start = time.monotonic()
     status = 500
     try:
+        if getattr(app.state, "data_unavailable", False) and request.url.path.startswith("/api/"):
+            status = 503
+            return Response(content='{"detail":"Live data unavailable. Try again shortly."}',
+                            status_code=status, media_type="application/json",
+                            headers={"Retry-After": "120", "Cache-Control": "no-store"})
         response = await call_next(request)
         status = response.status_code
         return response
@@ -289,7 +327,13 @@ for api_router in [
 @app.get("/", response_model=HealthResponse, tags=["health"])
 async def root():
     current = get_settings()
-    return HealthResponse(status="operational", service="Blockchain Intelligence Platform", version="1.11.0", database=current.postgres_db, blockchain="ethereum-mainnet")
+    return HealthResponse(status="degraded" if getattr(app.state, "data_unavailable", False) else "operational", service="Blockchain Intelligence Platform", version="1.11.0", database=current.postgres_db, blockchain="ethereum-mainnet")
+
+
+@app.get("/workspace-status", include_in_schema=False)
+async def workspace_status():
+    return Response(status_code=503 if getattr(app.state, "data_unavailable", False) else 204,
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/metrics", tags=["monitoring"])

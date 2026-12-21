@@ -1,6 +1,6 @@
 import {createPortal} from 'react-dom';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
-import {timeOf} from './studioData';
+import {timeOf,verify,compact} from './studioData';
 import './studio.css';
 
 const MapView=lazy(()=>import('./ScalableBubbleInvestigationGraph'));
@@ -119,6 +119,7 @@ export function Count({value}){
 
 export function Activity({rows,updated}){
   const [hover,setHover]=useState(null);
+  const [selection,select]=useState(null);
   const times=rows.map(timeOf).filter(Boolean);
   const last=times.length?Math.max(...times):0;
   const width=Math.max(60000,Math.ceil((last-Math.min(...times)+1)/24/60000)*60000);
@@ -129,6 +130,11 @@ export function Activity({rows,updated}){
   const points=bins.map((v,i)=>(i*20+10)+','+(67-v/max*56)).join(' ');
   const title=i=>'Ending '+new Date(last-(23-i)*width).toISOString().slice(0,19)+' UTC · '+bins[i]+' transfers · '+(bins[i]/(width/60000)).toFixed(2)+'/min';
   if(!times.length)return <p className="cs-deck">Activity chart requires timestamped records on this page.</p>;
+  const chosen=selection?.last===last && selection.width===width ? selection.index : null;
+  const matches=chosen===null?[]:rows.filter(row=>{
+    const at=timeOf(row);
+    return at && 23-Math.floor((last-at)/width)===chosen;
+  });
   return <section className="cs-wave" aria-label="Page activity">
     <div><b>Transfer activity</b><p>Current page · {times.length} dated rows · {width/60000} min bins</p>
       <p>Earlier half {times.length-total} / Later half {total}</p>
@@ -138,7 +144,16 @@ export function Activity({rows,updated}){
       <polygon points={'10,73 '+points+' 470,73'} fill="#48d6ff1c"/>
       <polyline points={points} stroke="#70e6ff" strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
     </svg>
-    <div className="cs-heat" role="group" aria-label="Transfer intervals, oldest to newest">{bins.map((v,i)=><button key={i} aria-pressed={hover===i} aria-label={title(i)} title={title(i)} onFocus={()=>setHover(i)} onMouseEnter={()=>setHover(i)} onClick={()=>setHover(i)} style={{opacity:.22+.78*v/max}}/>)}</div>
+    <div className="cs-heat" role="group" aria-label="Transfer intervals, oldest to newest">{bins.map((v,i)=><button key={i} aria-pressed={(chosen??hover)===i} aria-label={title(i)} title={title(i)} onFocus={()=>{setHover(i);if(chosen!==null)select({index:i,last,width})}} onMouseEnter={()=>{if(chosen===null)setHover(i)}} onClick={()=>{setHover(i);select({index:i,last,width})}} style={{opacity:.22+.78*v/max}}/>)}</div>
     <small className="cs-interval-caption">{hover==null?'Select an interval · oldest to newest':title(hover)}</small></div>
+    {chosen!==null&&<div className="cs-bin" aria-live="polite">
+      <header><strong>{title(chosen)}</strong><button onClick={()=>{select(null);setHover(null)}}>Close interval</button></header>
+      {!matches.length&&<p>No transfers recorded in this interval.</p>}
+      {matches.map((tx,i)=>{
+        const hash=tx.hash||tx.tx_hash||tx.transaction_hash, href=verify(hash);
+        return <div key={i}><span>{compact(tx.from_address||tx.from)} → {compact(tx.to_address||tx.to)}</span>
+          {href?<a target="_blank" rel="noreferrer" href={href}>{compact(hash)} ↗</a>:<span>Record {i+1}</span>}</div>;
+      })}
+    </div>}
   </section>;
 }

@@ -61,12 +61,14 @@ function Copilot({edges,root,ai,sample,isRoot}){
     answer='I can summarize this wallet, rank direct senders or recipients by count, and show reported signals. Choose a question below.';
     sources=[];
   }else showClaims=true;
-  return <div className="cs-deck">
-    <div className="cs-tools">{['Summarize this wallet','Where did funds come from?','Who received the most transfers?','Why was it flagged?','Who transferred in both directions?'].map(x=><button key={x} onClick={()=>ask(x)}>{x}</button>)}</div>
+  return <div className="cs-deck cs-answer">
+    <div className="cs-kpis">{[['Received',incoming.length],['Sent',outgoing.length],['Peers',peers.length]].map(([k,v])=><div key={k}><span>{k}</span><strong>{v.toLocaleString()}</strong></div>)}</div>
+    <div aria-live="polite" className="cs-response"><small>{sample?'Synthetic records':'Visible transfers'} · Local analysis</small><h3>{question}</h3><p>{answer}</p></div>
+    <div className="cs-tools">{['Summarize this wallet','Where did funds come from?','Who received the most transfers?','Why was it flagged?','Who transferred in both directions?'].map(x=><button key={x} aria-pressed={question===x} onClick={()=>ask(x)}>{x}</button>)}</div>
     <form className="cs-tools" onSubmit={e=>{e.preventDefault();if(query.trim())ask(query.trim())}}>
       <input aria-label="Ask about this wallet" placeholder="Ask about flows, activity or flags" value={query} onChange={e=>setQuery(e.target.value)}/><button>Ask</button>
     </form>
-    <div aria-live="polite"><b>{question}</b><p>{answer}</p></div>
+    <strong>Supporting transactions</strong>
     <small>Calculated from displayed records · {sources.length} matching · up to 3 references below</small>
     {sources.slice(0,3).map(e=><TraceLink key={e.id} edge={e} sample={sample}/>)}
     {showClaims&&isRoot&&<><b>{sample?'Sample explanation':ai?.ai_used?'AI · full root investigation':'Rule findings · full root investigation'}</b>

@@ -583,6 +583,11 @@ export default function ScalableBubbleInvestigationGraph({transactions=EMPTY_LIS
  const currentEdge=scoped.find(e=>e.id===selectedEdge);
  const metrics=useMemo(()=>({incoming:scoped.filter(e=>e.to===selected).length,outgoing:scoped.filter(e=>e.from===selected).length,peers:new Set(scoped.filter(e=>e.from===selected||e.to===selected).flatMap(e=>[e.from,e.to]).filter(a=>a!==selected)).size}),[scoped,selected]);
  return <section ref={shell} className={'cs-universe overflow-hidden rounded-2xl border border-slate-700 bg-[#08111e]'+(wide?' cs-wide':'')}>
+  <div className="cs-flowhead">
+    <div><small>{sample?'Synthetic example':'Filtered view'}</small><strong>{scoped.length.toLocaleString()} transfers</strong></div>
+    <div><small>Wallets in view</small><strong>{new Set(scoped.flatMap(e=>[e.from,e.to])).size.toLocaleString()}</strong></div>
+    <div><small>Selected wallet</small><strong>{selectedVisible&&selected?selected.slice(0,7)+'…'+selected.slice(-5):'Select a node'}</strong></div>
+  </div>
   <div className="cs-tools orbit-tools">
     <button aria-pressed={wide} onClick={()=>{setWide(!wide);shell.current.scrollTop=0}}><span aria-hidden="true">⛶　</span>{wide?'Exit fullscreen':'Fullscreen'}</button>
     <button aria-pressed={cluster===true} onClick={()=>setCluster(cluster!==true)}>{cluster===true?'Radial layout':'Cluster by hub'}</button>

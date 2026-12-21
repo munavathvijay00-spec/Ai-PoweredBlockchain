@@ -110,6 +110,7 @@ test('wallet lookup distinguishes transaction hashes and scopes review steps to 
   const fact='Transfers reached several recipients.';
   const check='Compare amounts within the same asset.';
   await page.route('**/api/**', route=>{
+    if(route.request().url().includes('/session/'))return route.fulfill({json:{}});
     if(!route.request().url().includes('/copilot'))return route.fulfill({status:503,json:{}});
     return route.fulfill({json:{
       quality:{accepted:5,scanned:5,missing_time:0},ai_used:true,model:'fixture',mode:'grounded_ai',

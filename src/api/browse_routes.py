@@ -5,11 +5,13 @@ import csv
 import hashlib
 import io
 import json
+import time
 from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
+from loguru import logger
 
 from src.api.dependencies import get_transaction_repo
 from src.api.routes import _format_tx, _load_entity_matches
@@ -208,23 +210,29 @@ async def transaction_browser(
     repo: TransactionRepository = Depends(get_transaction_repo),
 ):
     where_sql, where_args = _where(search, min_risk, max_risk, min_value_eth, max_value_eth)
+    query_started = time.monotonic()
     async with repo.db.transaction(isolation="repeatable_read", readonly=True):
-        aggregate = await _aggregate_population(repo, where_sql, where_args)
-        transaction_total = int(aggregate.get("total") or 0)
-
         if clustered:
+            aggregate = await _aggregate_population(repo, where_sql, where_args)
             rows, queue_total = await _query_clusters(
                 repo, search=search, min_risk=min_risk, max_risk=max_risk,
                 min_value_eth=min_value_eth, max_value_eth=max_value_eth,
                 limit=limit, offset=offset, sort=sort,
             )
         else:
-            rows, _ = await _query_population(
+            # _query_population already returns the same aggregate. Reusing it
+            # avoids a redundant full-population aggregate per browser request.
+            rows, aggregate = await _query_population(
                 repo, search=search, min_risk=min_risk, max_risk=max_risk,
                 min_value_eth=min_value_eth, max_value_eth=max_value_eth,
                 limit=limit, offset=offset, sort=sort,
             )
-            queue_total = transaction_total
+            queue_total = int(aggregate.get("total") or 0)
+    transaction_total = int(aggregate.get("total") or 0)
+    logger.info(
+        "Transaction browser query clustered={} returned={} limit={} offset={} duration_ms={:.1f}",
+        clustered, len(rows), limit, offset, (time.monotonic() - query_started) * 1000,
+    )
 
     matches = await _load_entity_matches(repo, rows)
     formatted = [_decorate_row(row, matches, clustered) for row in rows]

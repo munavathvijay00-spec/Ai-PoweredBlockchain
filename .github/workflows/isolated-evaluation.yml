@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy==1.26.4 scikit-learn==1.5.2 loguru==0.7.2 httpx==0.28.1
+      - run: pip install numpy==1.26.4 scikit-learn==1.5.2 pyarrow==18.1.0 loguru==0.7.2 httpx==0.28.1
       - name: Measure held-out predictions without database writes
         run: |
           python -u - <<'PY'
@@ -27,14 +27,27 @@ jobs:
               sys.modules[name] = types.SimpleNamespace(**{attr:None})
           from src.ml import independent_model as m
           from src.risk import external_benchmark as b
-          buckets, info = asyncio.run(b._fetch_balanced_rows(250))
-          print('FETCH',info, [len(buckets[i]) for i in (0,1)])
-          rows = sorted([dict(r,source=b.SOURCE_NAME) for i in (0,1) for r in buckets[i][:250]],key=lambda r:r['source_row_idx'])
-          assert len(rows)==len({r['tx_hash'] for r in rows})==500
+          import httpx, pyarrow.parquet as pq, io
+          with httpx.Client(follow_redirects=True,timeout=90) as client:
+              files=client.get('https://datasets-server.huggingface.co/parquet',params={'dataset':b.DATASET_ID}).raise_for_status().json()['parquet_files']
+              rows=[]
+              for file in files:
+                  assert file['url'].startswith('https://huggingface.co/datasets/Stepan4545/tx_scam/')
+                  data=client.get(file['url']).raise_for_status().content
+                  for raw in pq.read_table(io.BytesIO(data)).to_pylist():
+                      row=b._normalize_row({'row_idx':len(rows),'row':raw})
+                      if row: rows.append(dict(row,source=b.SOURCE_NAME))
+          unique={}
+          for r in rows:
+              assert unique.setdefault(r['tx_hash'],r)['label']==r['label']
+          print('FETCH',len(rows),len(unique))
+          rows=list(unique.values())
           print('CORPUS',hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest())
           m._load_external_rows = AsyncMock(return_value=rows)
           groups=m._partition_rows(rows)
           print('COUNTS', {k:[len(v),sum(r['label'] for r in v)] for k,v in groups.items()})
+          for k,v in groups.items():
+              print("GAS",k,[[sum(r["gas"]==21000 for r in v if r["label"]==i),sum(r["label"]==i for r in v)] for i in [0,1]])
           with tempfile.TemporaryDirectory() as d:
               os.chdir(d)
               meta=asyncio.run(m.train_independent_model())

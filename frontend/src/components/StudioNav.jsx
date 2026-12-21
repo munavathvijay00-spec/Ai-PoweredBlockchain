@@ -144,10 +144,10 @@ export function Activity({rows,updated}){
       <polygon points={'10,73 '+points+' 470,73'} fill="#48d6ff1c"/>
       <polyline points={points} stroke="#70e6ff" strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
     </svg>
-    <div className="cs-heat" role="group" aria-label="Transfer intervals, oldest to newest">{bins.map((v,i)=><button key={i} aria-pressed={chosen===i} aria-label={title(i)} title={title(i)} onFocus={()=>setHover(i)} onMouseEnter={()=>setHover(i)} onClick={()=>{setHover(i);select(chosen===i?null:{index:i,last,width})}} style={{opacity:.22+.78*v/max}}/>)}</div>
+    <div className="cs-heat" role="group" aria-label="Transfer intervals, oldest to newest">{bins.map((v,i)=><button key={i} aria-pressed={(chosen??hover)===i} aria-label={title(i)} title={title(i)} onFocus={()=>{setHover(i);if(chosen!==null)select({index:i,last,width})}} onMouseEnter={()=>{if(chosen===null)setHover(i)}} onClick={()=>{setHover(i);select({index:i,last,width})}} style={{opacity:.22+.78*v/max}}/>)}</div>
     <small className="cs-interval-caption">{hover==null?'Select an interval · oldest to newest':title(hover)}</small></div>
     {chosen!==null&&<div className="cs-bin" aria-live="polite">
-      <header><strong>{title(chosen)}</strong><button onClick={()=>select(null)}>Close interval</button></header>
+      <header><strong>{title(chosen)}</strong><button onClick={()=>{select(null);setHover(null)}}>Close interval</button></header>
       {!matches.length&&<p>No transfers recorded in this interval.</p>}
       {matches.map((tx,i)=>{
         const hash=tx.hash||tx.tx_hash||tx.transaction_hash, href=verify(hash);

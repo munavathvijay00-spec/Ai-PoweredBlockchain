@@ -131,7 +131,7 @@ export default function WalletGraphWorkspace({ flagged = [], onSelect }) {
     }
   }
 
-  const records = result ? (result.edges || []).filter(edge => edge.source && edge.target && edge.tx_hash).map(edge => ({
+  const records = useMemo(() => result ? (result.edges || []).filter(edge => edge.source && edge.target && edge.tx_hash).map(edge => ({
     hash: edge.tx_hash,
     from_address: edge.source,
     to_address: edge.target,
@@ -142,7 +142,7 @@ export default function WalletGraphWorkspace({ flagged = [], onSelect }) {
     timestamp: edge.block_timestamp || edge.timestamp,
     evidence_url: edge.evidence_url,
     risk_score: edge.risk_score ?? null,
-  })) : [];
+  })) : [], [result]);
 
   const nodeContext = useMemo(() => {
     const context = {};

@@ -103,3 +103,36 @@ test('wallet sample, abstention, local answer and evidence link agree', async ({
   expect(question.use_provider).toBe(false);
   await expect(panel.getByRole('link')).toHaveAttribute('href','https://etherscan.io/tx/'+hash);
 });
+
+test('wallet lookup distinguishes transaction hashes and scopes review steps to citations', async ({page})=>{
+  const hash='0x'+'a'.repeat(64);
+  const wallet='0x'+'1'.repeat(40);
+  const fact='Transfers reached several recipients.';
+  const check='Compare amounts within the same asset.';
+  await page.route('**/api/**', route=>{
+    if(route.request().url().includes('/session/'))return route.fulfill({json:{}});
+    if(!route.request().url().includes('/copilot'))return route.fulfill({status:503,json:{}});
+    return route.fulfill({json:{
+      quality:{accepted:5,scanned:5,missing_time:0},ai_used:true,model:'fixture',mode:'grounded_ai',
+      claims:[{text:fact+' '+check,finding_ids:['F1']}],
+      evidence_contract:{incoming_records:0,outgoing_records:5,unique_counterparties:3,
+        findings:[fact,'A recipient recurred.'].map((explanation,i)=>({
+          finding_id:'F'+(i+1),title:'Finding',explanation,transaction_hashes:[hash]
+        }))}
+    }});
+  });
+  await openInvestigation(page);
+  const input=page.getByRole('textbox',{name:'Ethereum wallet address'});
+  const submit=page.getByRole('button',{name:'Investigate wallet'});
+  await input.fill(hash);
+  await submit.click();
+  await expect(page.getByText(/looks like a transaction hash/)).toBeVisible();
+  await input.fill(wallet);
+  await submit.click();
+  const panel=page.getByRole('region',{name:'Wallet intelligence',exact:true});
+  await expect(panel).toContainText(check);
+  expect((await panel.innerText()).split(fact)).toHaveLength(2);
+  await panel.getByLabel('Inspect finding').selectOption('F2');
+  await expect(panel).toContainText('Rules only');
+  await expect(panel).not.toContainText(check);
+});

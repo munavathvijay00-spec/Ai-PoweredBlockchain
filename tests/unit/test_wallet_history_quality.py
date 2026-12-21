@@ -71,3 +71,11 @@ def test_review_uses_only_local_measurements():
     safe = _review_payload({"topic": "timing", "review_step": "Check 999 accounts"}, contract)
     assert "999" not in safe["summary"]["text"]
     assert validate_wallet_payload(safe, contract)["grounded"]
+
+
+def test_future_duplicate_cannot_supersede_target():
+    target = row(80)
+    future = dict(target, block_number=target["block_number"]+1)
+    case = dict(wallet=WALLET, target_block=target["block_number"], label=0,
+                source="fixture", rows=[future, target])
+    assert evaluate([case])["abstentions"] == {"insufficient_history": 1}

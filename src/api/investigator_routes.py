@@ -105,7 +105,30 @@ async def _model(wallet, clean):
                     "active_blocks": len({r["block_number"] for r in clean if r.get("block_number")})}
 
 
+_pending = {}
+
+
 async def _investigate(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
+    """Share identical overlapping reads on this loop. Never cache completed reports."""
+    if not ADDRESS.fullmatch(address):
+        raise HTTPException(status_code=422, detail="Invalid Ethereum address")
+    key = (asyncio.get_running_loop(), id(repo.db), address.lower(), limit, rapid_minutes)
+    task = _pending.get(key)
+    if task is None or task.done():
+        task = asyncio.create_task(_run_investigation(address, limit, rapid_minutes, repo))
+        _pending[key] = task
+
+        def release(done):
+            if _pending.get(key) is done:
+                _pending.pop(key, None)
+            if not done.cancelled():
+                done.exception()  # All clients may have disconnected.
+
+        task.add_done_callback(release)
+    return await asyncio.shield(task)
+
+
+async def _run_investigation(address: str, limit: int, rapid_minutes: int, repo: TransactionRepository):
     wallet, clean, quality, analysis = await _load(address, limit, rapid_minutes, repo)
     analysis["quality"] = quality
     result, analysis["behavior"] = await asyncio.gather(investigate_wallet(analysis), _model(wallet, clean))

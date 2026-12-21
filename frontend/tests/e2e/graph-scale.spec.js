@@ -52,6 +52,21 @@ for(const count of [100,500,1000]) {
     const box=await zoom.boundingBox();
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width+1);
+    if(count===1000&&stats.renderer==='clear'){
+      const supported=await canvas.evaluate(el=>{
+        const gl=el.getContext('webgl');
+        const ext=gl.getExtension('WEBGL_lose_context');
+        if(!ext)return false;
+        el.addEventListener('webglcontextlost',()=>setTimeout(()=>ext.restoreContext(),100),{once:true});
+        el.addEventListener('webglcontextrestored',()=>{el.restoredAt=el.frames;},{once:true});
+        ext.loseContext();
+        return true;
+      });
+      if(supported){
+        await expect.poll(()=>canvas.evaluate(el=>el.restoredAt&&el.frames-el.restoredAt)).toBeGreaterThan(2);
+        expect(await canvas.evaluate(el=>el.getContext('webgl').getError())).toBe(0);
+      }
+    }
     if(count!==500)return;
     await page.getByRole('button',{name:'Pause motion',exact:true}).click();
     await canvas.scrollIntoViewIfNeeded();

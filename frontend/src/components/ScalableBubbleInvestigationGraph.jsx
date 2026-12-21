@@ -16,9 +16,13 @@ function curvePoint(a, b, t, curved = true) {
   };
 }
 
-function nearestCurveAt(points, edges, x, y, threshold = 11) {
+function curveSegments(count,width){
+  return count>1500?1:width<540&&count>750?2:6;
+}
+
+function nearestCurveAt(points, edges, x, y, width, threshold = 11) {
   const coordinates = new Map(points.map(point => [point.id, point]));
-  const segments = edges.length > 1500 ? 1 : 6;
+  const segments = curveSegments(edges.length,width);
   let nearest = null;
   let minimum = threshold;
   for (const edge of edges.slice(0, 12000)) {
@@ -84,11 +88,15 @@ function createRenderer(gl){
     sphereFragment);
 
   const lines=program(gl,'attribute vec2 xy;attribute vec4 color;varying vec4 c;void main(){gl_Position=vec4(xy,0.,1.);c=color;}','precision mediump float;varying vec4 c;void main(){gl_FragColor=c;}');
-  return {points,lines,buffer:gl.createBuffer()};
+  return {points,lines,buffer:gl.createBuffer(),rings:gl.createBuffer(),
+    lineXY:gl.getAttribLocation(lines,'xy'),lineColor:gl.getAttribLocation(lines,'color'),
+    pointXY:gl.getAttribLocation(points,'xy'),pointColor:gl.getAttribLocation(points,'color'),
+    pointSize:gl.getAttribLocation(points,'size')};
 }
 const headerClass='min-w-0 max-w-full rounded-xl border border-slate-700 bg-[#0b1525] px-3 py-2 text-xs text-slate-200';
 export default function ScalableBubbleInvestigationGraph({transactions=[],rootAddress='',nodeContext={},expandedAddresses=[],onExpandAddress,expandingAddress='',ai=null,sample=false}) {
  const canvasRef=useRef(null),camera=useRef({yaw:.1,pitch:-.12,zoom:1}),pointer=useRef(null),projected=useRef([]),lastFrame=useRef(0),labelRefs=useRef(new Map()),zoomTarget=useRef(null);
+ const [contextVersion,restoreContext]=useState(0);
  const animationTime=useRef(0);
  const redraw=useRef(()=>{});
  const hoverPointer=useRef(null),preview=useRef(null);
@@ -167,7 +175,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
  },[layout,wide]);
  useEffect(()=>{
    const canvas=canvasRef.current;if(!canvas||!layout)return undefined;
-   const gl=canvas.getContext('webgl',{alpha:true,antialias:true});
+   const gl=canvas.getContext('webgl',{alpha:true,antialias:addresses.length<=500});
    const ctx=gl?null:canvas.getContext('2d');
    if(!gl&&!ctx){setError('Canvas rendering unavailable in this browser');return undefined;}
    let renderer;
@@ -182,7 +190,8 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      if(!count)return;
      gl.useProgram(renderer.lines);
      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-     const p=gl.getAttribLocation(renderer.lines,'xy'),c=gl.getAttribLocation(renderer.lines,'color');
+     const p=renderer.lineXY,c=renderer.lineColor;
+     gl.disableVertexAttribArray(renderer.pointSize);
      gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);
      gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,4,gl.FLOAT,false,24,8);
      gl.drawArrays(gl.LINES,0,count);
@@ -191,11 +200,19 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    const degree=new Map();
    for(const e of scoped)for(const a of [e.from,e.to])degree.set(a,(degree.get(a)||0)+1);
    const index=new Map(addresses.map((a,i)=>[a,i]));
+   // Reuse typed staging memory for dynamic uploads instead of allocating it per frame.
+   let staging=new Float32Array(4096);
+   const upload=data=>{
+     if(data.length>staging.length)staging=new Float32Array(data.length*2);
+     staging.set(data);
+     gl.bufferData(gl.ARRAY_BUFFER,staging.subarray(0,data.length),gl.DYNAMIC_DRAW);
+   };
    const edgesToDraw=scoped.slice(0,12000);
    // Depth order changes on orbit, but not on pan, zoom or particle motion.
    let order,previousYaw,previousPitch;
    let stopped=false,raf=null,inView=true;
-   const canDraw=()=>!document.hidden&&(inView||captureRef.current);
+   let lost=false;
+   const canDraw=()=>!lost&&!document.hidden&&(inView||captureRef.current);
    const schedule=()=>{
      if(!stopped&&raf===null&&canDraw())raf=requestAnimationFrame(draw);
    };
@@ -277,7 +294,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      }
      const tick=timestamp*0.00016;
      const dense=w<540&&scoped.length>750;
-     const segments=scoped.length>1500?1:dense?2:6;
+     const segments=curveSegments(scoped.length,w);
      for(const edge of edgesToDraw){
        const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];
        if(!a||!b)continue;
@@ -353,9 +370,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      if(gl){
        drawLines(edgeBuffer,edgeVertices);
        if(lines.length){
-         gl.bindBuffer(gl.ARRAY_BUFFER,buf);
-         gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(lines),gl.DYNAMIC_DRAW);
-         drawLines(buf,lines.length/6);
+         gl.bindBuffer(gl.ARRAY_BUFFER,renderer.rings);
+         upload(lines);
+         drawLines(renderer.rings,lines.length/6);
        }
      }
      const placed=[];
@@ -403,7 +420,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
          ctx.fill();
        }
      }
-     if(gl&&values.length){gl.useProgram(renderer.points);gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.DYNAMIC_DRAW);const p=gl.getAttribLocation(renderer.points,'xy'),s=gl.getAttribLocation(renderer.points,'size'),c=gl.getAttribLocation(renderer.points,'color');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(s);gl.vertexAttribPointer(s,1,gl.FLOAT,false,24,8);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.POINTS,0,values.length/6);}
+     if(gl&&values.length){gl.useProgram(renderer.points);gl.bindBuffer(gl.ARRAY_BUFFER,buf);upload(values);const p=renderer.pointXY,s=renderer.pointSize,c=renderer.pointColor;gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(s);gl.vertexAttribPointer(s,1,gl.FLOAT,false,24,8);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.POINTS,0,values.length/6);}
 
      if(captureRef.current){
        const done=captureRef.current;captureRef.current=null;
@@ -413,6 +430,10 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      }
    };
    // The paused canvas only needs a frame after interaction, resize or export.
+   const onLost=event=>{event.preventDefault();lost=true;sync();};
+   const onRestored=()=>restoreContext(version=>version+1);
+   canvas.addEventListener('webglcontextlost',onLost);
+   canvas.addEventListener('webglcontextrestored',onRestored);
    redraw.current=schedule;
    const visibility=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
      inView=entries[entries.length-1].isIntersecting;
@@ -426,13 +447,15 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    schedule();
    return()=>{
      stopped=true;
+     canvas.removeEventListener('webglcontextlost',onLost);
+     canvas.removeEventListener('webglcontextrestored',onRestored);
      redraw.current=()=>{};
      visibility?.disconnect();
      resize?.disconnect();
      document.removeEventListener('visibilitychange',sync);
      window.removeEventListener('resize',schedule);
-     cancelAnimationFrame(raf);if(!gl)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
- },[layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible]);
+     cancelAnimationFrame(raf);if(!gl||lost)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.rings);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
+ },[contextVersion,layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible]);
  const selectAt=event=>{
    if(!pointer.current)return;
    const dx=event.clientX-pointer.current.x,dy=event.clientY-pointer.current.y;
@@ -444,7 +467,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    if(hits.length){if(sample)play(false);setSelected(hits[0].id);setSelectedEdge(null);return;}
    // Hit-test the actual projected segment, so a transfer can be inspected
    // directly without requiring the analyst to find it in the sidebar first.
-   const nearest=nearestCurveAt(projected.current,scoped,x,y);
+   const nearest=nearestCurveAt(projected.current,scoped,x,y,rect.width);
    if(nearest){setSelected(nearest.from);setSelectedEdge(nearest.id);}
  };
  const focus=()=>{const q=norm(search);const match=addresses.find(a=>a.includes(q));if(q&&match)setSelected(match);};

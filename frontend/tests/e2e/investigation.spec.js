@@ -140,3 +140,30 @@ test('wallet lookup distinguishes transaction hashes and scopes review steps to 
   await expect(panel).toContainText('Rules only');
   await expect(panel).not.toContainText(check);
 });
+
+test('offline notice clears and same-wallet retry reloads graph', async ({page,context})=>{
+  let failed=true, graphs=0;
+  await page.route('**/api/**',route=>{
+    const url=route.request().url();
+    if(url.includes('/indexed-graph'))graphs++;
+    if(failed)return route.fulfill({status:503,json:{}});
+    return route.fulfill({json:url.includes('/fund-flow')?
+      {directed_paths:[],token_flow:{edges:[],assets:[]},entity_exposures:[],flow_summary:{}}:
+      url.includes('/indexed-graph')?{nodes:[],edges:[]}:{}});
+  });
+  await openInvestigation(page);
+  await context.setOffline(true);
+  await expect(page.getByText(/Offline · Displayed/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText(/Offline · Displayed/)).toHaveCount(0);
+  await page.getByRole('textbox',{name:'Ethereum wallet address'}).fill('0x'+'a'.repeat(40));
+  await page.getByRole('button',{name:'Investigate wallet'}).click();
+  const retry=page.getByRole('button',{name:'Retry investigation',exact:true});
+  await expect(retry).toBeVisible();
+  await expect.poll(()=>graphs).toBeGreaterThan(0);
+  const before=graphs;
+  failed=false;
+  await retry.click();
+  await expect.poll(()=>graphs).toBeGreaterThan(before);
+  await expect(page.getByRole('region',{name:'Investigation requests'})).toContainText('Responses received');
+});

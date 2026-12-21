@@ -82,7 +82,7 @@ function SortHeader({ label, field, sort, onSort, className = '' }) {
   return <th scope="col" aria-sort={active?(sort===desc?'descending':'ascending'):undefined} className={`px-4 py-3 ${className}`}><button type="button" onClick={() => onSort(next)} className="inline-flex min-h-11 items-center gap-1 hover:text-sky-300">{label}<span aria-hidden="true">{active ? (sort === desc ? '↓' : '↑') : '↕'}</span></button></th>;
 }
 
-export default function TransactionList({ transactions = [], onSelect, totalMatches = 0, loading = false, error = null, onRetry, offset = 0, sort = 'risk_desc', onSort = () => {}, freshness = 'unknown' }) {
+export default function TransactionList({ transactions = [], onSelect, clearFilters, totalMatches = 0, loading = false, error = null, onRetry, offset = 0, sort = 'risk_desc', onSort = () => {}, freshness = 'unknown' }) {
   const [openScore, setOpenScore] = useState(null);
   const [expandedRow, setExpandedRow] = useState(null);
   const shown = transactions.length;
@@ -91,11 +91,11 @@ export default function TransactionList({ transactions = [], onSelect, totalMatc
   const end = shown ? Number(offset) + shown : 0;
 
   return <section className="transaction-panel" aria-labelledby="transactions-heading">
-    <div className="transaction-panel-head"><div><span className="cs-section-kicker">02 / EVIDENCE LEDGER</span><h2 id="transactions-heading" className="text-lg font-semibold text-white">Transactions</h2><p className="mt-1 text-sm text-slate-400">Showing {start.toLocaleString()}–{end.toLocaleString()} of {total.toLocaleString()} matching records</p></div><span className="hidden text-sm text-slate-400 sm:inline">Select a record for its source evidence</span></div>
+    <div className="transaction-panel-head"><div><span className="cs-section-kicker">02 / EVIDENCE LEDGER</span><h2 id="transactions-heading" className="text-lg font-semibold text-white">Transactions</h2><p className="mt-1 text-sm text-slate-400">{loading?'Retrieving transaction records…':error?'Record count unavailable':`Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} matching records`}</p></div><span className="hidden text-sm text-slate-400 sm:inline">Select a record for its source evidence</span></div>
 
     {loading && <div className="space-y-3 p-6" aria-live="polite" aria-label="Loading transactions">{[0,1,2,3].map(i => <div key={i} className="h-12 animate-pulse rounded-lg bg-slate-800/70" />)}</div>}
-    {!loading && error && <div className="py-14 text-center"><p className="text-sm text-rose-300">{error}</p>{onRetry && <button type="button" onClick={onRetry} className="workspace-chip mt-4">Retry</button>}</div>}
-    {!loading && !error && !shown && <div className="py-14 px-5 text-center text-sm text-slate-400"><p>No transactions match the active filters.</p><p className="mt-2 text-xs">{freshness === 'live' ? 'Try clearing filters. This view covers only retained indexed records.' : 'Indexer freshness is unverified or delayed; this does not mean Ethereum has no activity.'}</p></div>}
+    {!loading && error && <div className="trace-empty is-error" role="alert"><h3>Couldn’t load transactions</h3><p className="text-sm text-rose-300">{error}</p>{onRetry && <button type="button" onClick={onRetry} className="workspace-chip mt-4">Retry</button>}</div>}
+    {!loading && !error && !shown && <div className="trace-empty" role="status"><h3>{clearFilters?'No transactions match the active filters.':'No records in this snapshot'}</h3><p className="mt-2 text-xs">{freshness === 'live' ? 'This view covers only retained indexed records.' : 'Indexer freshness is unverified or delayed. An empty snapshot does not establish inactivity.'}</p>{clearFilters&&<button className="workspace-chip" onClick={clearFilters}>Clear active filters</button>}{onRetry&&<button className="workspace-chip" onClick={onRetry}>Refresh records</button>}</div>}
 
     {!loading && !error && shown > 0 && <>
       <div className="cs-transaction-scroll hidden xl:block" role="region" aria-label="Transactions table" tabIndex={0}>
@@ -148,7 +148,7 @@ export default function TransactionList({ transactions = [], onSelect, totalMatc
         const score = Number(tx.risk_score) || 0;
         const risk = riskMeta(score);
         const amount = formatEth(tx);
-        return <article key={tx.hash} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-all font-mono text-sm text-slate-200">{shortHash(tx.hash)}</p><p className="mt-1 text-xs text-slate-300">{timeLabel(tx.timestamp)}</p></div><span className={`shrink-0 rounded border px-2 py-1 text-xs ${risk.cls}`}>{risk.label}{score ? ` · ${score}` : ''}</span></div><div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2 text-sm"><span className="text-slate-300">From</span><AddressCell address={tx.from_address} matches={tx.entity_context?.sender} /><span className="text-slate-300">To</span><AddressCell address={tx.to_address} matches={tx.entity_context?.recipient} /><span className="text-slate-300">Value</span><span className="text-white">{amount.text}</span></div><details className="trace-mobile-context"><summary>Transfer context</summary><TransferContext tx={tx}/></details><button type="button" onClick={() => onSelect(tx)} className="workspace-chip w-full">View details</button></article>;
+        return <article key={tx.hash} className="trace-transfer space-y-3 p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-all font-mono text-sm text-slate-200">{shortHash(tx.hash)}</p><p className="mt-1 text-xs text-slate-300">{timeLabel(tx.timestamp)}</p></div><span className={`shrink-0 rounded border px-2 py-1 text-xs ${risk.cls}`}>{risk.label}{score ? ` · ${score}` : ''}</span></div><div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2 text-sm"><span className="text-slate-300">From</span><AddressCell address={tx.from_address} matches={tx.entity_context?.sender} /><span className="text-slate-300">To</span><AddressCell address={tx.to_address} matches={tx.entity_context?.recipient} /><span className="text-slate-300">Value</span><span className="text-white">{amount.text}</span></div><details className="trace-mobile-context"><summary>Transfer context</summary><TransferContext tx={tx}/></details><button type="button" onClick={() => onSelect(tx)} className="workspace-chip w-full">View details</button></article>;
       })}</div>
     </>}
   </section>;

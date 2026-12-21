@@ -86,9 +86,10 @@ function createRenderer(gl){
   const lines=program(gl,'attribute vec2 xy;attribute vec4 color;varying vec4 c;void main(){gl_Position=vec4(xy,0.,1.);c=color;}','precision mediump float;varying vec4 c;void main(){gl_FragColor=c;}');
   return {points,lines,buffer:gl.createBuffer()};
 }
-const headerClass='rounded-xl border border-slate-700 bg-[#0b1525] px-3 py-2 text-xs text-slate-200';
+const headerClass='min-w-0 max-w-full rounded-xl border border-slate-700 bg-[#0b1525] px-3 py-2 text-xs text-slate-200';
 export default function ScalableBubbleInvestigationGraph({transactions=[],rootAddress='',nodeContext={},expandedAddresses=[],onExpandAddress,expandingAddress='',ai=null,sample=false}) {
  const canvasRef=useRef(null),camera=useRef({yaw:.1,pitch:-.12,zoom:1}),pointer=useRef(null),projected=useRef([]),lastFrame=useRef(0),labelRefs=useRef(new Map()),zoomTarget=useRef(null);
+ const animationTime=useRef(0);
  const redraw=useRef(()=>{});
  const hoverPointer=useRef(null),preview=useRef(null);
  const [motion,setMotion]=useState(()=>typeof window!=='undefined'?!window.matchMedia('(prefers-reduced-motion: reduce)').matches:false);
@@ -174,7 +175,18 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
    try{renderer=createRenderer(gl);}catch(e){setError('WebGL shader failed: '+e.message);return undefined;}
    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
    }
-   const dpr=Math.min(devicePixelRatio||1,2);
+   const edgeBuffer=gl?.createBuffer();
+   const edgeLines=[];
+   let edgeKey=null,edgeVertices=0;
+   const drawLines=(buffer,count)=>{
+     if(!count)return;
+     gl.useProgram(renderer.lines);
+     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+     const p=gl.getAttribLocation(renderer.lines,'xy'),c=gl.getAttribLocation(renderer.lines,'color');
+     gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);
+     gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,4,gl.FLOAT,false,24,8);
+     gl.drawArrays(gl.LINES,0,count);
+   };
    const palette=walletPalette(addresses);
    const degree=new Map();
    for(const e of scoped)for(const a of [e.from,e.to])degree.set(a,(degree.get(a)||0)+1);
@@ -191,19 +203,26 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      if(canDraw())schedule();
      else if(raf!==null){cancelAnimationFrame(raf);raf=null;}
    };
-   const draw=(timestamp)=>{
+   const draw=(now)=>{
      raf=null;
      if(stopped||!canDraw())return;
      if(motion)schedule();
-     // Limit redraws to roughly 30 fps on large graphs; interaction remains responsive.
-     if(motion&&!captureRef.current&&timestamp-lastFrame.current<32)return;
-     lastFrame.current=timestamp;
+     const elapsed=now-lastFrame.current;
+     if(motion&&!captureRef.current&&elapsed<(addresses.length>300?32:15))return;
+     lastFrame.current=now;
+     const dt=Math.min(elapsed,50);
+     if(motion)animationTime.current+=dt;
+     const timestamp=animationTime.current;
+     const dpr=Math.min(window.devicePixelRatio||1,canvas.clientWidth<540&&addresses.length>750?1.25:addresses.length>500?1.5:2);
      const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
      const pw=Math.floor(w*dpr),ph=Math.floor(h*dpr);
      if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
      if(gl){gl.viewport(0,0,pw,ph);gl.clearColor(.014,.031,.058,0);gl.clear(gl.COLOR_BUFFER_BIT);}
      const cam=camera.current;
-     if(zoomTarget.current!==null)cam.zoom=motion?cam.zoom+(zoomTarget.current-cam.zoom)*.16:zoomTarget.current;
+     if(zoomTarget.current!==null){
+       const delta=zoomTarget.current-cam.zoom;
+       cam.zoom=motion&&Math.abs(delta)>.0001?cam.zoom+delta*(1-Math.pow(.84,dt/33)):zoomTarget.current;
+     }
      const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw),cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch);
      const pts=addresses.map((id,i)=>{
        const x=layout.positions[i*3],y=layout.positions[i*3+1],z=layout.positions[i*3+2],rx=x*cy+z*sy,rz=-x*sy+z*cy,ry=y*cp-rz*sp,pz=y*sp+rz*cp,scale=950/Math.max(400,950-pz);
@@ -211,9 +230,9 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      });
      const target=pts[index.get(selected)];
      const shift=pan.current;
-     const ease=motion?.13:1;
-     shift.x+=((target&&selectedVisible?w/2-target.x:0)-shift.x)*ease;
-     shift.y+=((target&&selectedVisible?h/2-target.y:0)-shift.y)*ease;
+     const approach=(v,to)=>motion&&Math.abs(to-v)>.05?v+(to-v)*(1-Math.pow(.87,dt/33)):to;
+     shift.x=approach(shift.x,target&&selectedVisible?w/2-target.x:0);
+     shift.y=approach(shift.y,target&&selectedVisible?h/2-target.y:0);
      for(const p of pts){p.x+=shift.x;p.y+=shift.y}
      const mouse=hoverPointer.current;
      let hovered=null;
@@ -245,6 +264,10 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
          card.style.transform='translate3d('+Math.max(6,left)+'px,'+clamp(hovered.y-12,6,h-177)+'px,0)';
        }
      }
+     // Transfer geometry stays fixed while particles and selection rings animate.
+     const key=[w,h,cam.yaw,cam.pitch,cam.zoom,shift.x,shift.y,focusId].join('|');
+     const rebuild=key!==edgeKey;
+     if(rebuild)edgeLines.length=0;
      const lines=[];
      const particles=[];
      // Background points live outside the projected wallet list and cannot be selected.
@@ -253,7 +276,8 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        particles.push(Math.sin(i*71)*.99+.018*Math.sin(drift+i),Math.cos(i*23)*.99+.024*Math.cos(drift+i),2.6*dpr,.14,.26,.42);
      }
      const tick=timestamp*0.00016;
-     const segments=scoped.length>1500?1:6;
+     const dense=w<540&&scoped.length>750;
+     const segments=scoped.length>1500?1:dense?2:6;
      for(const edge of edgesToDraw){
        const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];
        if(!a||!b)continue;
@@ -261,23 +285,34 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        const active=highlight.size?highlight.has(edge.id):focusId&&(edge.from===focusId||edge.to===focusId);
        const opacity=highlight.size?(active?1:.04):focusId?(active?.8:.045):.19;
        const col=highlight.has(edge.id)?[.25,1,.74]:edge.asset==='ETH'?[.14,.77,.76]:[.98,.65,.20];
-       let start=a;
-       for(let segment=1;segment<=segments;segment++){
-         const end=curvePoint(a,b,segment/segments,segments>1);
-         lines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
-         start=end;
+       if(rebuild){
+         let start=a;
+         for(let segment=1;segment<=segments;segment++){
+           const end=curvePoint(a,b,segment/segments,segments>1);
+           edgeLines.push(start.x/w*2-1,1-start.y/h*2,...col,opacity,end.x/w*2-1,1-end.y/h*2,...col,opacity);
+           start=end;
+         }
        }
-       if(motion&&particles.length<1560*6&&(highlight.size?active:!focusId||active)){
+       if(motion&&particles.length<(dense?840:1560)*6&&(highlight.size?active:!focusId||active)){
          // Particle position travels FROM sender TO recipient. It is an animated
          // direction indicator for recorded edges, not a live transaction event.
          const seed=(index.get(edge.from)*31+index.get(edge.to)*17)%101;
          const t=highlight.size?(tick*2)%1:(tick+seed/101)%1;
-         for(let tail=3;tail>=0;tail--){
+         for(let tail=dense&&!active?1:3;tail>=0;tail--){
            if(t<tail*.012)continue;
            const position=curvePoint(a,b,t-tail*.012,segments>1);
            const intensity=1-tail*.21;
            particles.push(position.x/w*2-1,1-position.y/h*2,(active?7:5)*dpr*intensity,col[0]*intensity,col[1]*intensity,col[2]*intensity);
          }
+       }
+     }
+     if(rebuild){
+       edgeKey=key;
+       edgeVertices=edgeLines.length/6;
+       if(gl){
+         gl.bindBuffer(gl.ARRAY_BUFFER,edgeBuffer);
+         gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(edgeLines),gl.STATIC_DRAW);
+         edgeLines.length=0;
        }
      }
      const buf=renderer?.buffer;
@@ -315,7 +350,14 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
          if(steps===40)values.push((p.x+radius*Math.cos(angle))/w*2-1,1-(p.y+radius*Math.sin(angle))/h*2,8*dpr,...ring);
        }
      }
-     if(gl&&lines.length){gl.useProgram(renderer.lines);gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(lines),gl.DYNAMIC_DRAW);const p=gl.getAttribLocation(renderer.lines,'xy'),c=gl.getAttribLocation(renderer.lines,'color');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,4,gl.FLOAT,false,24,8);gl.drawArrays(gl.LINES,0,lines.length/6);}
+     if(gl){
+       drawLines(edgeBuffer,edgeVertices);
+       if(lines.length){
+         gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+         gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(lines),gl.DYNAMIC_DRAW);
+         drawLines(buf,lines.length/6);
+       }
+     }
      const placed=[];
      for(const [id,element] of labelRefs.current){
        const point=pts[index.get(id)];
@@ -332,12 +374,12 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        ctx.clearRect(0,0,pw,ph);
        ctx.lineWidth=Math.max(1,dpr*.65);
        const rgb=(data,i)=>'rgb('+[data[i],data[i+1],data[i+2]].map(v=>Math.round(v*255)).join(',')+')';
-       for(let i=0;i<lines.length;i+=12){
-         ctx.strokeStyle=rgb(lines,i+2);
-         ctx.globalAlpha=lines[i+5];
+       for(const batch of [edgeLines,lines])for(let i=0;i<batch.length;i+=12){
+         ctx.strokeStyle=rgb(batch,i+2);
+         ctx.globalAlpha=batch[i+5];
          ctx.beginPath();
-         ctx.moveTo((1+lines[i])*pw/2,(1-lines[i+1])*ph/2);
-         ctx.lineTo((1+lines[i+6])*pw/2,(1-lines[i+7])*ph/2);
+         ctx.moveTo((1+batch[i])*pw/2,(1-batch[i+1])*ph/2);
+         ctx.lineTo((1+batch[i+6])*pw/2,(1-batch[i+7])*ph/2);
          ctx.stroke();
        }
        for(let i=0;i<values.length;i+=6){
@@ -389,7 +431,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      resize?.disconnect();
      document.removeEventListener('visibilitychange',sync);
      window.removeEventListener('resize',schedule);
-     cancelAnimationFrame(raf);if(!gl)return;gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
+     cancelAnimationFrame(raf);if(!gl)return;gl.deleteBuffer(edgeBuffer);gl.deleteBuffer(renderer.buffer);gl.deleteProgram(renderer.points);gl.deleteProgram(renderer.lines);};
  },[layout,addresses,scoped,root,selected,asset,isolate,nodeContext,visibleSet,balance,motion,highlight,selectedVisible]);
  const selectAt=event=>{
    if(!pointer.current)return;
@@ -419,11 +461,11 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
   {sample&&<div className="cs-demo-step">SYNTHETIC DEMO · {count<2?'01 / Discover the central wallet':count<5?'02 / Watch the first counterparties appear':count<8?'03 / Follow the animated transfers':count<11?'04 / One wallet sends to multiple recipients':count<14?'05 / A return path appears. This alone cannot establish intent.':count<16?'06 / Inspect a transfer in the evidence panel':'07 / Export the sample investigation in Report studio'}</div>}
   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4"><div><p className="text-xs uppercase tracking-widest text-cyan-300">Directed evidence network</p><h2 className="mt-1 text-xl font-semibold text-white">Wallet bubble investigation</h2><p className="mt-1 text-xs text-slate-400">{visibleSet.size} wallets · {scoped.length} {sample?"sample":"observed"} transfers · size reflects activity</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" className="secondary-button" aria-pressed={motion} onClick={()=>setMotion(value=>!value)}>{motion?'Pause motion':'Animate graph'}</button><button type="button" className="secondary-button" onClick={()=>{redraw.current();camera.current={yaw:.1,pitch:-.12,zoom:1};zoomTarget.current=layout?clamp(Math.min((canvasRef.current.clientWidth*.42)/layout.bounds.x,(canvasRef.current.clientHeight*.42)/layout.bounds.y),.12,3):1;setEnd('');setSource('');setSelected('');setSelectedEdge(null);setIsolate(false);}}>Reset view</button><input aria-label="Find graph wallet" className={headerClass} placeholder="Wallet address" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==='Enter'&&focus()}/><button type="button" onClick={focus} className="secondary-button">Focus</button><select aria-label="Graph asset" className={headerClass} value={asset} onChange={e=>{seek(null);setAsset(e.target.value);setSelectedEdge(null);}}>{assets.map(a=><option key={a}>{a}</option>)}</select></div></div>
   {error&&<p role="alert" className="px-4 py-2 text-amber-300">{error}</p>}
-  <div className="grid lg:grid-cols-[minmax(0,1fr)_310px]"><div className="relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
+  <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px]"><div className="relative overflow-hidden bg-[#0a0d16]"><div ref={preview} hidden aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-20 w-[248px] max-w-[95%] whitespace-pre-wrap break-all rounded-md border border-blue-400/30 bg-[#131824]/95 p-3 font-mono text-[11px] leading-4 text-slate-200 shadow-xl"/><canvas ref={canvasRef} className="relative h-[clamp(400px,65svh,590px)] sm:h-[590px] w-full touch-none cursor-grab lg:h-[720px]" aria-label="Interactive 3D wallet bubbles" onDoubleClick={event=>{
     const box=event.currentTarget.getBoundingClientRect();
     const hit=projected.current.filter(p=>visibleSet.has(p.id)&&Math.hypot(p.x-event.clientX+box.left,p.y-event.clientY+box.top)<=Math.max(10,p.hitRadius||0)).sort((a,b)=>b.depth-a.depth)[0];
     if(hit&&onExpandAddress&&!expandingAddress&&hit.id!==root&&!expandedAddresses.includes(hit.id))onExpandAddress(hit.id);
-  }} onPointerLeave={()=>{redraw.current();hoverPointer.current=null;}} onPointerDown={e=>{redraw.current();hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{redraw.current();if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-5rem)] rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300">Drag to orbit · Scroll to zoom · Tap to focus · {sample?"Sample flows":"Double-click to expand"} · Particles show direction</p></div><div className="pointer-events-none absolute bottom-4 left-4 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · not risk</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
+  }} onPointerLeave={()=>{redraw.current();hoverPointer.current=null;}} onPointerDown={e=>{redraw.current();hoverPointer.current=null;pointer.current={x:e.clientX,y:e.clientY,yaw:camera.current.yaw,pitch:camera.current.pitch};e.currentTarget.setPointerCapture?.(e.pointerId);}} onPointerMove={e=>{redraw.current();if(!pointer.current){if(e.pointerType!=="touch")hoverPointer.current={x:e.nativeEvent.offsetX,y:e.nativeEvent.offsetY};return;}camera.current.yaw=pointer.current.yaw+(e.clientX-pointer.current.x)*.007;camera.current.pitch=clamp(pointer.current.pitch+(e.clientY-pointer.current.y)*.006,-1.2,1.2);}} onPointerUp={selectAt} onPointerCancel={()=>{pointer.current=null;}} onWheel={e=>{e.preventDefault();redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*(e.deltaY>0?.9:1.1),.08,5);}}/><div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">{importantLabels.map(id=><div key={id} ref={element=>{if(element)labelRefs.current.set(id,element);else labelRefs.current.delete(id);}} className={`absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${id===selected?'border-blue-400 bg-[#14213a] text-blue-100':id===root?'border-cyan-400/40 bg-cyan-950/80 text-cyan-100':'border-white/5 bg-[#141824]/85 text-slate-400'}`}>{id===root?'ROOT · ':id===selected?'SELECTED · ':''}{short(id)}</div>)}</div><div className="absolute right-4 top-4 z-10 flex flex-col gap-2"><button type="button" aria-label="Zoom in" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*1.25,.08,5);}}>+</button><button type="button" aria-label="Zoom out" className="min-h-11 min-w-11 rounded-lg border border-cyan-300/20 bg-slate-950/90 px-3 py-2 text-lg text-white hover:border-cyan-300/60" onClick={()=>{redraw.current();zoomTarget.current=clamp((zoomTarget.current??camera.current.zoom)*.8,.08,5);}}>−</button></div><div className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-5rem)] rounded-xl border border-cyan-300/15 bg-[#071525]/85 px-4 py-3 shadow-xl backdrop-blur-sm"><p className="text-[10px] font-semibold uppercase tracking-[.2em] text-cyan-300">{sample?"Sample network":"Evidence network"}</p><p className="mt-1 text-xs text-slate-300"><span className="sm:hidden">Drag to orbit · Tap a wallet · + / − to zoom</span><span className="hidden sm:inline">Drag to orbit · Scroll to zoom · Tap to focus · {sample?"Sample flows":"Double-click to expand"} · Particles show direction</span></p></div><div className="pointer-events-none absolute bottom-4 left-4 max-w-[calc(100%-2rem)] flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071525]/85 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-sm"><span><span className="inline-block h-2 w-5 rounded-full" style={{background:'linear-gradient(90deg,#42caff,#bc86ff,#ff8671,#61efb8)'}}/> Wallet colors · not risk</span><span><span className="text-cyan-200">◎</span> Root wallet</span><span><span className="text-emerald-300">◎</span> Verified label</span><span><span className="text-amber-300">◎</span> Selected</span><span><span className="text-amber-400">━</span> Token transfer</span></div></div>
    <aside className="cs-graph-inspector space-y-4 border-t border-slate-700 p-5 lg:border-l lg:border-t-0"><h3 className="text-lg font-semibold text-white">Evidence inspector</h3>{selected&&selectedVisible?<><p className="break-all font-mono text-xs text-cyan-300">{selected}</p><WalletCard id={selected} edges={scoped} context={nodeContext[selected]} sample={sample}/>{!sample&&<div className="rounded-xl border border-cyan-400/20 p-3"><p className="text-xs text-slate-400">Current ETH balance · provider query</p>{loading?<p>Loading balance…</p>:balance?.unavailable?<p className="text-amber-300">Provider unavailable</p>:balance?<p className="text-2xl font-semibold text-white">{Number(balance.balance_eth??balance.eth??0).toLocaleString(undefined,{maximumFractionDigits:8})} ETH</p>:<p>Not requested</p>}</div>}<div className="grid grid-cols-2 gap-2 text-sm text-slate-300"><p>Incoming: {metrics.incoming}</p><p>Outgoing: {metrics.outgoing}</p><p>Peers: {metrics.peers}</p></div>{selectedDetails.length>0&&<div className="space-y-2 border-t border-slate-700 pt-3"><p className="text-xs font-semibold uppercase tracking-widest text-slate-400">Select directed transfer · {selectedDetails.length} shown</p><div className="cs-edge-list">{selectedDetails.map(e=><button type="button" key={e.id} aria-pressed={currentEdge?.id===e.id} onClick={()=>setSelectedEdge(currentEdge?.id===e.id?null:e.id)} className={`cs-edge-choice ${currentEdge?.id===e.id?'cs-edge-choice-active':''}`}><span>{e.from===selected?'OUT →':'← IN'} · {e.asset}</span><span className="font-mono">{short(e.tx.hash)}</span></button>)}</div></div>}{currentEdge&&<div className="cs-edge-evidence" aria-live="polite"><p className="cs-section-kicker">SELECTED EDGE / SOURCE RECORD</p><p><strong>From</strong><span>{short(currentEdge.from)}</span></p><p><strong>To</strong><span>{short(currentEdge.to)}</span></p><p><strong>Asset</strong><span>{currentEdge.asset}</span></p><p><strong>Amount</strong><span>{amount(currentEdge)}</span></p><p><strong>Block</strong><span>{block(currentEdge)}</span></p>{!sample&&<a href={('https://etherscan.io/tx/'+currentEdge.tx.hash)} target="_blank" rel="noopener noreferrer">Verify transaction evidence ↗</a>}</div>}{onExpandAddress&&selected!==root&&!expandedAddresses.map(norm).includes(selected)&&<button type="button" disabled={Boolean(expandingAddress)} onClick={()=>onExpandAddress(selected)} className="primary-button w-full">Expand observed hop</button>}{!sample&&<a href={'https://etherscan.io/address/'+selected} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Verify on Etherscan ↗</a>}<button type="button" className="secondary-button w-full" onClick={()=>setIsolate(v=>!v)}>{isolate?'Show full graph':'Isolate wallet'}</button></>:<p className="text-sm text-slate-400">Select a bubble, then select a directed transfer to inspect its source record, amount and block.</p>}<p className="text-xs leading-5 text-slate-500">Arrows in this inspector indicate sender → recipient. Animated particles illustrate recorded direction, not live activity. Neither proximity nor risk implies ownership or wrongdoing.</p></aside>
   </div></section>;
 }

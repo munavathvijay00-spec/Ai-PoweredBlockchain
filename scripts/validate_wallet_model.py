@@ -64,7 +64,7 @@ def evaluate(cases):
         counts = [v[0] for _, v, _ in observations(wallet, rows)]
         comparison = counts[-result["calibration"]-1:-1]
         baseline = round(100 * sum(c < counts[-1] for c in comparison) / len(comparison), 1)
-        scored.append((label, result["percentile"], baseline))
+        scored.append((label, result["percentile"], baseline, result["forest_percentile"]))
     report = dict(wallets=len(seen), scored=len(scored), abstentions=dict(skipped),
                   positives=sum(x[0] for x in scored), cutoff=CUTOFF)
     # Report exclusions separately for each class so selective abstention is visible.
@@ -78,7 +78,7 @@ def evaluate(cases):
     from sklearn.metrics import average_precision_score, confusion_matrix
     labels = [x[0] for x in scored]
     metrics = {}
-    for i, name in enumerate(("isolation_forest", "transfer_count"), 1):
+    for i, name in enumerate(("forest_with_range_check", "transfer_count", "isolation_forest"), 1):
         ranks = [x[i] for x in scored]
         tn, fp, fn, tp = map(int, confusion_matrix(labels, [int(v >= CUTOFF) for v in ranks]).ravel())
         metrics[name] = dict(tp=tp, fp=fp, tn=tn, fn=fn, recall=tp/(tp+fn),
@@ -88,6 +88,30 @@ def evaluate(cases):
                                            false_positive_rate=_wilson(fp, fp+tn)),
                              average_precision=float(average_precision_score(labels, ranks)))
     return dict(report, metrics=metrics)
+
+
+def controlled_cases(trials=12, start=0):
+    """Synthetic controls, high volume and long gaps with unchanged volume."""
+    for i in range(start, start+trials):
+        for scenario in ("control", "burst", "gap"):
+            rng = random.Random(i)
+            wallet = f"0x{1000+3*i+('control','burst','gap').index(scenario):040x}"
+            rows, block = [], 0
+            for j in range(101):
+                block += rng.randint(1, 5)
+                count = rng.randint(1, 3)
+                if j == 100:
+                    if scenario == "gap":
+                        block += 1000
+                    if scenario == "burst":
+                        count += 15
+                for k in range(count):
+                    peer = rng.randint(1, 12)
+                    rows.append(dict(from_address=wallet, to_address=f"0x{peer:040x}",
+                                     category="external", block_number=block,
+                                     tx_hash=f"0x{len(rows)+1:064x}"))
+            yield dict(wallet=wallet, target_block=block, rows=rows,
+                       label=int(scenario != "control"), source="synthetic/"+scenario)
 
 
 def sensitivity(trials=20):
@@ -115,7 +139,7 @@ def sensitivity(trials=20):
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        print(json.dumps(sensitivity(), indent=2))
+        print(json.dumps(dict(sensitivity=sensitivity(), synthetic_stress=evaluate(controlled_cases())), indent=2))
     else:
         with open(sys.argv[1], encoding="utf8") as stream:
             print(json.dumps(evaluate(json.loads(line) for line in stream if line.strip()), indent=2))

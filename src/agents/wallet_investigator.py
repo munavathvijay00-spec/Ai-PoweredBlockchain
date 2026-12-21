@@ -182,6 +182,8 @@ def _schema(contract):
 def _fact(finding):
     details = finding["details"]
     code = finding["code"]
+    if code in {"fan_in", "fan_out"} and "repeating_peers" in details:
+        return finding["explanation"]
     if code == "observed_return" and "elapsed_seconds" in details:
         return f"The peer sent the same asset type back after {details['elapsed_seconds']} seconds."
     if code == "branch_reconvergence" and "branch_count" in details:
@@ -208,7 +210,13 @@ def _review_options(contract):
         "amounts": "Compare amounts within the same asset to see whether a common amount recurs.",
     }
     if code in {"fan_in", "fan_out"}:
-        options["distribution"] = "Check whether a few peers account for most transfers or activity is spread evenly."
+        details = contract["findings"][0]["details"]
+        if details.get("repeating_peers"):
+            options["distribution"] = "Compare repeat peers with single-transfer peers to see which group drives activity."
+        else:
+            options["distribution"] = "Check earlier records for the same peers before treating these relationships as new."
+        if details.get("dated_transfers", 2) < 2:
+            options["timing"] = "Check the linked block timestamps before drawing conclusions about transfer intervals."
     if code == "repeated_pair":
         options["intervals"] = "Compare time gaps between consecutive transactions for a regular payment interval."
     if code in {"rapid_forwarding", "observed_return"}:
@@ -243,6 +251,9 @@ def _review_payload(reply, contract):
     first = contract["findings"][0]
     if (not re.match(r"^(Check|Compare) ", step, re.I) or re.search(r"\d", step)
             or len(step.split()) < 6 or len(step) > 290):
+        step = options[topic]
+    if first["code"] in {"fan_in", "fan_out"}:
+        # Use the selected topic with local wording. Free prose can contradict the counts.
         step = options[topic]
     return {"summary": {"text": _fact(first) + " " + step, "finding_ids": [first["finding_id"]]},
             "claims": [], "uncertainty": "Limited sample"}

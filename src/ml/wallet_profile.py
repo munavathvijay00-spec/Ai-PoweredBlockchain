@@ -105,7 +105,17 @@ def _rank(vectors):
     model = IsolationForest(n_estimators=80, max_samples=min(256,cut), random_state=42, n_jobs=1)
     model.fit(matrix[:cut])
     scores = -model.score_samples(matrix[cut:])
-    calibration, target = scores[:-1], scores[-1]
+    # Tree paths saturate beyond the training extrema. Preserve the magnitude
+    # of unusually large counts and gaps on the same log scale as the model.
+    # Fit bounds on training only, then rank the combined score against later
+    # calibration blocks. A missing stretch of history can also create a gap.
+    columns = [0, 1, 4, 5]
+    train = matrix[:cut, columns]
+    upper = train.max(axis=0)
+    span = np.maximum(upper - train.min(axis=0), log1p(1))
+    excess = np.maximum(0, (matrix[cut:, columns] - upper) / span)
+    combined = scores + np.log1p(excess.max(axis=1))
+    calibration, target = combined[:-1], combined[-1]
     # Strict comparison means a constant sample never reports a top anomaly.
     percentile = round(100*float(np.mean(calibration < target)), 1)
     differences = []
@@ -117,14 +127,17 @@ def _rank(vectors):
         rank = sum(x < observed if observed > typical else x > observed for x in base)/cut
         differences.append(dict(feature=name, observed=round(observed, 3), typical=round(typical, 3),
                                 contrast=round(rank*100, 1)))
-    return dict(percentile=percentile, training=cut, calibration=len(calibration),
+    return dict(percentile=percentile,
+                forest_percentile=round(100*float(np.mean(scores[:-1] < scores[-1])), 1),
+                above_training_range=[FEATURES[col] for col, value in zip(columns, excess[-1]) if value > 0],
+                training=cut, calibration=len(calibration),
                 differences=sorted(differences, key=lambda d: -d["contrast"])[:3])
 
 
 def profile(wallet, rows):
     observations_list = list(observations(wallet, rows))
     n = len({r["block_number"] for r in rows if r.get("block_number")})
-    result = dict(model="Isolation Forest", version="wallet-block-v1", active_blocks=n,
+    result = dict(model="Isolation Forest + range check", version="wallet-block-v2", active_blocks=n,
                   minimum_blocks=MIN_BLOCKS, status="insufficient_history",
                   interpretation="Relative to this wallet's sampled active blocks. Not a fraud probability.")
     if n < MIN_BLOCKS:

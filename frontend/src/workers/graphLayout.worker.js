@@ -68,12 +68,14 @@ function layout({addresses,links,root,cluster,roles}) {
   }
   // Approximate local collision relaxation: 16 passes, spatial hash, O(n) average.
   const cellSize=65;
+  // Stride exceeds the entire grid width for every supported layout.
+  const stride=count*8+128;
   for(let pass=0;pass<16;pass++){
     const grid=new Map();
     for(let i=0;i<count;i++){
       const x=positions[i*3],y=positions[i*3+1];
       const gx=Math.floor(x/cellSize),gy=Math.floor(y/cellSize);
-      const key=gx+','+gy;
+      const key=gx*stride+gy;
       if(!grid.has(key))grid.set(key,[]);
       grid.get(key).push(i);
     }
@@ -81,7 +83,7 @@ function layout({addresses,links,root,cluster,roles}) {
       if(i===rootIndex)continue;
       const idx=i*3,x=positions[idx],y=positions[idx+1],gx=Math.floor(x/cellSize),gy=Math.floor(y/cellSize);
       for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
-        for(const j of grid.get((gx+dx)+','+(gy+dy))||[]){
+        for(const j of grid.get((gx+dx)*stride+gy+dy)||[]){
           if(j<=i)continue;
           let vx=x-positions[j*3],vy=y-positions[j*3+1];
           const distance=Math.hypot(vx,vy);

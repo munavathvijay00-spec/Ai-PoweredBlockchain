@@ -213,7 +213,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
      const dt=Math.min(elapsed,50);
      if(motion)animationTime.current+=dt;
      const timestamp=animationTime.current;
-     const dpr=Math.min(window.devicePixelRatio||1,addresses.length>750?1.25:addresses.length>500?1.5:2);
+     const dpr=Math.min(window.devicePixelRatio||1,canvas.clientWidth<540&&addresses.length>750?1.25:addresses.length>500?1.5:2);
      const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
      const pw=Math.floor(w*dpr),ph=Math.floor(h*dpr);
      if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
@@ -276,7 +276,7 @@ export default function ScalableBubbleInvestigationGraph({transactions=[],rootAd
        particles.push(Math.sin(i*71)*.99+.018*Math.sin(drift+i),Math.cos(i*23)*.99+.024*Math.cos(drift+i),2.6*dpr,.14,.26,.42);
      }
      const tick=timestamp*0.00016;
-     const dense=scoped.length>750;
+     const dense=w<540&&scoped.length>750;
      const segments=scoped.length>1500?1:dense?2:6;
      for(const edge of edgesToDraw){
        const a=pts[index.get(edge.from)],b=pts[index.get(edge.to)];

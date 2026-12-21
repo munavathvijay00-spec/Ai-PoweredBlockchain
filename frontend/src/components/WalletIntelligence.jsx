@@ -70,7 +70,7 @@ export default function WalletIntelligence({wallet,result,loading}){
   const review=claim?.text?.match(/(?:^|\.\s+)((?:Check|Compare)\s+.+)$/i)?.[1];
   if(!q||!contract)return <div className="wi-panel" role="status">{loading?'Checking wallet history and evidence…':'Wallet analysis unavailable. Graph evidence remains separate.'}</div>;
   return <section className="wi-panel" aria-label="Wallet intelligence">
-    <header className="wi-head"><div><b>CHAINSCOPE / ANALYSIS</b><h2>Wallet intelligence</h2></div>
+    <header className="wi-head"><div><b>Evidence briefing</b><h2>Wallet intelligence</h2></div>
       <div className="wi-links">{['Evidence','Ask','Data quality'].map(x=><button key={x} aria-pressed={tab===x} onClick={()=>setTab(x)}>{x}</button>)}</div>
     </header>
     <div hidden={tab!=='Ask'}><WalletQuestions wallet={wallet}/></div>
@@ -84,14 +84,20 @@ export default function WalletIntelligence({wallet,result,loading}){
         <small>{q.direction_pages?.incoming!=null ? `Pages fetched · ${q.direction_pages.incoming} incoming / ${q.direction_pages.outgoing} outgoing. ` : q.pages_loaded ? `Fetched ${q.pages_loaded} page${q.pages_loaded===1?'':'s'}. ` : ''}{q.provider_failed?'Provider unavailable. Using stored records. ':q.history_interrupted?`History interrupted (${Object.keys(q.interruptions||{}).join(', ')||'partial'}). `:q.truncated?'Sample cap reached. ':''}Limited history. Graph filters do not affect these counts.</small>
       </article>
       <Baseline model={result.behavior}/>
-      <article>
-        <div className="wi-head"><b>03 / Explanation</b><small>{claim?'AI · '+(result.model||result.provider):'Rules only'}</small></div>
+      <article className="orbit-finding">
+        <div className="wi-head"><b>03 / Explanation</b><small>{claim?'AI-assisted · '+(result.model||result.provider):'Rules only'}</small></div>
         {current?<><select aria-label="Inspect finding" value={current.finding_id} onChange={e=>select(e.target.value)}>
           {findings.map(f=><option key={f.finding_id} value={f.finding_id}>{f.finding_id} · {f.title}</option>)}</select>
-          <p>{claim&&!review?claim.text:current.explanation}</p>
+          <div key={current.finding_id} className="orbit-reading" aria-live="polite">
+            <h3>{current.title}</h3>
+            <p>{claim&&!review?claim.text:current.explanation}</p>
+            {review&&<div className="orbit-check"><strong>What to check</strong><p>{review}</p></div>}
+          </div>
+          <details key={'evidence-'+current.finding_id} className="orbit-proof">
+          <summary>Measurements and source transactions ({new Set(current.transaction_hashes).size})</summary>
           {Object.entries(current.details||{}).filter(([,v])=>typeof v==='number').slice(0,4).map(([k,v])=><div className="wi-row" key={k}><span>{human(k)}</span><strong>{v}</strong></div>)}
-          <Sources hashes={current.transaction_hashes.slice(0,3)}/>
-          {review&&<p className="mt-3 border-l-2 border-cyan-400 pl-3"><strong>What to check</strong><br/>{review}</p>}
+          <Sources hashes={current.transaction_hashes}/>
+          </details>
         </>:<p>No supported pattern in the current sample. This does not establish safety.</p>}
         <small>{claim?human(result.mode):"Calculated from observed transfers"} · Explore source records before drawing conclusions.</small>
       </article>

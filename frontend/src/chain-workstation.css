@@ -684,3 +684,73 @@ html, body, #root { background: var(--cs-canvas); color: var(--cs-primary); }
   .cs-scene svg {mask-image:none;height:164px}
   .cs-motion {right:0;bottom:8px}
 }
+
+/* Midnight workspace */
+.cs-studio {
+  --ink:#f3f7ff; --quiet:#aabbd1; --ice:#79f4ed; --hair:#23314a;
+  --display:"Avenir Next",Inter,"Segoe UI",system-ui,sans-serif;
+  --digits:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  background:radial-gradient(ellipse 75% 580px at 70% 0,#171a38,transparent),#050810;
+  font-family:var(--display);font-variant-numeric:tabular-nums
+}
+.cs-studio .cs-sidebar{background:linear-gradient(170deg,#0c1222,#060910 74%);border-color:#1b2539}
+.cs-studio .cs-topbar{background:#070a14ed;border-color:#20273b}
+.cs-studio .cs-nav-item-active,.cs-studio .cs-mobile-active{background:linear-gradient(110deg,#123241,#16182e);border-color:#345667;box-shadow:inset 3px 0 var(--ice)}
+.cs-studio .cs-page-intro {
+  background:radial-gradient(ellipse 45% 130% at 91% 27%,#39266d85,transparent),
+  radial-gradient(ellipse 40% 130% at 64% 102%,#06577580,transparent),linear-gradient(115deg,#10192d,#080e21 56%,#0e1128);
+  border:1px solid #303c57;border-radius:22px;box-shadow:inset 0 1px #ffffff0d,0 16px 56px #0003
+}
+.cs-studio .cs-page-intro h1{font:680 clamp(36px,4.3vw,72px)/1.03 var(--display);letter-spacing:-.065em;text-wrap:balance;color:var(--ink)}
+.cs-studio .cs-page-intro>div:first-child{position:relative;z-index:1}
+.cs-studio .cs-page-intro>div>p:last-child{color:#c2d1e5;line-height:1.6}
+.cs-studio .cs-overline{color:var(--ice);font-family:var(--digits)}
+.cs-studio .cs-scene{width:50%}
+.cs-studio .cs-intro-tag{font:11px var(--digits);color:#bcd2f3;border:1px solid #93bfff38;background:#080f2299;padding:7px 12px;border-radius:99px}
+.cs-studio .cs-eth{filter:drop-shadow(0 0 16px #6cceff91)}
+.cs-studio .cs-monitor-subnav{padding:5px;border-radius:14px}
+.cs-studio .cs-monitor-tab-active{background:#173047!important;color:#acffff!important;border-radius:9px}
+.cs-studio .cs-monitor section.orbit-pulse[aria-label]{background:linear-gradient(110deg,#0e1729,#0c1020)!important;border:1px solid var(--hair)!important;border-radius:18px!important;padding:18px clamp(14px,2vw,28px)}
+.orbit-pulse header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.cs-studio .orbit-pulse h2{font:620 19px/1.3 var(--display);letter-spacing:-.03em;color:var(--ink)}
+.orbit-pulse header span{font:12px var(--digits)}
+.orbit-pulse i{display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;box-shadow:0 0 9px currentColor}
+.orbit-pulse dl{display:grid;grid-template-columns:1.4fr repeat(4,1fr);gap:12px;margin:18px 0 0}
+.orbit-pulse dl div{position:relative;padding:13px 0 0;border-top:1px solid #303b52;min-width:0}
+.orbit-pulse dl div:before{content:"";position:absolute;left:0;top:-1px;width:32px;height:2px;background:var(--metric);box-shadow:0 0 12px var(--metric)}
+.orbit-pulse dt{font:600 11px/1.5 var(--digits);text-transform:uppercase;letter-spacing:.09em;color:#afbed4}
+.orbit-pulse dd{color:var(--metric);font:620 clamp(18px,1.85vw,34px)/1.25 var(--display);letter-spacing:-.045em;margin:5px 0 0;overflow-wrap:anywhere}
+.cs-studio .cs-workspace .cs-search-panel{background:linear-gradient(115deg,#101c30,#101328)!important;border-radius:18px!important}
+.cs-studio .cs-workspace .primary-button{background:linear-gradient(110deg,#77f8de,#84ceff)!important;font-weight:680}
+.cs-studio .wi-panel{background:linear-gradient(132deg,#111a30,#090e1f);border-color:#2f3b59;font-family:var(--display)}
+.cs-studio .wi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cs-studio .wi-grid article{background:#0c1425;border-color:#263652;border-radius:16px;padding:clamp(16px,2vw,26px)}
+.cs-studio .wi-grid .orbit-finding{grid-column:1/-1;background:radial-gradient(ellipse at 98% 0,#34226073,transparent 67%),#0c1324;border-color:#49406a}
+.orbit-reading h3{margin-top:18px;font:650 clamp(20px,2vw,30px)/1.22 var(--display);color:#f5f4ff;letter-spacing:-.035em}
+.orbit-reading>p{font-size:16px;max-width:80ch;color:#dce5f9;line-height:1.65}
+.orbit-check{margin:16px 0;padding:14px 18px;border-radius:0 12px 12px 0;background:#9c80ff12;border-left:3px solid #ae95ff}
+.orbit-check strong{color:#d3c4ff}
+.orbit-proof{margin-top:16px;border-top:1px solid #33405c}
+.orbit-proof summary{cursor:pointer;color:#8eece8;font-weight:600;padding:14px 0}
+.cs-studio .wi-links a{background:#10243b;padding:9px 11px;border-radius:8px;text-underline-offset:3px}
+.cs-studio .cs-workspace .cs-featured-graph{border-radius:20px!important;background:#080e1c!important}
+.cs-studio .cs-universe{background:#090f1e;border-color:#354666;border-radius:18px;box-shadow:0 15px 52px #02051466}
+.cs-studio .orbit-tools{background:#0e1528;gap:7px}
+.cs-studio .orbit-tools>button:first-child{background:#88eee4;color:#071929;border-color:#8cefea;font-weight:680}
+.cs-studio .orbit-controls{background:linear-gradient(95deg,#101d32,#111329)}
+.cs-studio .orbit-controls h2{letter-spacing:-.035em;font-weight:650}
+.cs-studio .orbit-stage canvas{background:radial-gradient(ellipse at 25% 30%,#09475c52,transparent 58%),radial-gradient(ellipse at 78% 74%,#32236162,transparent 55%),radial-gradient(#87abde27 .8px,transparent 1px),#050916;background-size:auto,auto,28px 28px,auto}
+.cs-studio .cs-workspace .cs-graph-inspector{background:linear-gradient(170deg,#101a30,#090f1e)!important;border-radius:0!important}
+.cs-studio .cs-graph-inspector h3{letter-spacing:-.025em}
+.cs-studio .cs-wide{border-radius:0!important;padding:8px}
+.cs-studio .cs-wide canvas{height:clamp(440px,74svh,1200px)!important}
+@media(max-width:960px){.orbit-pulse dl{grid-template-columns:repeat(2,minmax(0,1fr))}.orbit-pulse dl div:first-child{grid-column:1/-1}}
+@media(max-width:700px){
+ .cs-studio .cs-scene{width:100%}
+ .cs-studio .cs-page-intro h1{font-size:clamp(30px,8vw,42px);overflow-wrap:anywhere}
+ .cs-studio .wi-grid{grid-template-columns:minmax(0,1fr)}
+ .cs-studio .orbit-controls>div:last-child{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+ .cs-studio .orbit-controls :is(input,select){grid-column:1/-1;width:100%}
+ .cs-studio .orbit-controls button,.cs-studio .wi-links button{min-height:44px}
+}
+@media(prefers-reduced-motion:no-preference){.orbit-reading{animation:studio-arrive .26s ease-out}}

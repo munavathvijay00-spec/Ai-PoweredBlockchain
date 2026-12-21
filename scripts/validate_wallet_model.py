@@ -64,7 +64,7 @@ def evaluate(cases):
         counts = [v[0] for _, v, _ in observations(wallet, rows)]
         comparison = counts[-result["calibration"]-1:-1]
         baseline = round(100 * sum(c < counts[-1] for c in comparison) / len(comparison), 1)
-        scored.append((label, result["percentile"], baseline))
+        scored.append((label, result["percentile"], baseline, result["forest_percentile"]))
     report = dict(wallets=len(seen), scored=len(scored), abstentions=dict(skipped),
                   positives=sum(x[0] for x in scored), cutoff=CUTOFF)
     # Report exclusions separately for each class so selective abstention is visible.
@@ -78,7 +78,7 @@ def evaluate(cases):
     from sklearn.metrics import average_precision_score, confusion_matrix
     labels = [x[0] for x in scored]
     metrics = {}
-    for i, name in enumerate(("isolation_forest", "transfer_count"), 1):
+    for i, name in enumerate(("forest_with_range_check", "transfer_count", "isolation_forest"), 1):
         ranks = [x[i] for x in scored]
         tn, fp, fn, tp = map(int, confusion_matrix(labels, [int(v >= CUTOFF) for v in ranks]).ravel())
         metrics[name] = dict(tp=tp, fp=fp, tn=tn, fn=fn, recall=tp/(tp+fn),
@@ -90,9 +90,9 @@ def evaluate(cases):
     return dict(report, metrics=metrics)
 
 
-def controlled_cases(trials=12):
+def controlled_cases(trials=12, start=0):
     """Synthetic controls, high volume and long gaps with unchanged volume."""
-    for i in range(trials):
+    for i in range(start, start+trials):
         for scenario in ("control", "burst", "gap"):
             rng = random.Random(i)
             wallet = f"0x{1000+3*i+('control','burst','gap').index(scenario):040x}"

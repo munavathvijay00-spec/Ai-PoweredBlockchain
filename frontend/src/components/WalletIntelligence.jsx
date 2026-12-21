@@ -48,11 +48,12 @@ function Baseline({model}){
   const scored=model?.status==='scored';
   const n=model?.active_blocks??0,required=model?.minimum_blocks??62;
   return <article>
-    <div className="wi-head"><b>02 / Behavioral baseline</b><small>Isolation Forest</small></div>
+    <div className="wi-head"><b>02 / Behavioral baseline</b><small>{model?.model||'Isolation Forest'}</small></div>
     <div className="wi-line"><strong>{scored?model.percentile+'%':n+' / '+required}</strong>
       <span>{scored?'of comparison blocks scored lower':'active blocks available / minimum'}</span></div>
     <div className="wi-track"><i style={{width:Math.min(100,scored?model.percentile:n*100/required)+'%'}}/></div>
     {scored?<><p>Block {model.block} · {model.training} training blocks · {model.calibration} comparison blocks</p>
+      {model.above_training_range?.length>0&&<p>Above the training maximum for {model.above_training_range.join(', ')}. Missing history can make activity gaps look longer.</p>}
       {model.differences.map(d=><div className="wi-row" key={d.feature}><span>{d.feature}</span><b>{fmt(d.feature,d.observed)} vs {fmt(d.feature,d.typical)}</b></div>)}
       <small>Observed vs training median. Descriptive differences, not causal explanations or fraud probabilities.</small>
       <Sources hashes={model.hashes}/></>:<p>{model?.status==='constant_history'?'Earlier activity shows too little variation to rank.':model?.status==='insufficient_history'?'No anomaly score yet. More distinct blocks with wallet activity are needed.':'Model unavailable. No score issued.'}</p>}

@@ -40,7 +40,7 @@ def test_validation_ignores_future_blocks_and_requires_two_classes():
     case["target_block"] = rows[-1]["block_number"]
     assert evaluate([case])["metrics"] is None
     result = evaluate([case, dict(case, wallet=PEER, label=0)])
-    assert result["scored"] == 2 and len(result["metrics"]) == 2
+    assert result["scored"] == 2 and len(result["metrics"]) == 3
 
 
 @pytest.mark.asyncio
@@ -111,10 +111,10 @@ def test_review_distinguishes_repeat_peers_and_missing_dates():
 
 def test_synthetic_stress_against_count_baseline(capsys):
     from scripts.validate_wallet_model import controlled_cases
-    cases = list(controlled_cases())
+    cases = list(controlled_cases(24, start=100))
     for pattern in ("gap", "burst"):
         report = evaluate(c for c in cases if c["source"] in ("synthetic/control", "synthetic/"+pattern))
-        assert report["scored"] == 24 and report["positives"] == 12
+        assert report["scored"] == 48 and report["positives"] == 24
         with capsys.disabled():
             for model, metrics in report["metrics"].items():
                 print(f"\nSynthetic {pattern} {model} TP={metrics['tp']} FP={metrics['fp']} FN={metrics['fn']}")

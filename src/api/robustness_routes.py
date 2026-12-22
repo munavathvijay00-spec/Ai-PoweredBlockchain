@@ -40,8 +40,8 @@ def _canonical(value) -> bytes:
 
 
 def _secure_cookie(request: Request) -> bool:
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
-    return forwarded == "https" or request.url.scheme == "https"
+    # The ASGI server must validate proxy headers before setting the scheme.
+    return request.url.scheme == "https"
 
 
 def _cleared_session_response(cookie_name: str) -> Response:

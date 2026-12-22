@@ -5,7 +5,7 @@ from typing import Dict
 from loguru import logger
 
 from src.blockchain.client import BlockchainClient
-from src.blockchain.normalizer import TransactionNormalizer
+from src.blockchain.normalizer import TransactionNormalizer, validate_transaction_batch
 from src.database.connection import get_db, close_db
 from src.database.repositories import AddressRepository, TransactionRepository
 from src.risk.scorer import get_scorer
@@ -127,6 +127,7 @@ async def process_one_block(
         raw_txs = [dict(tx) for tx in block.get("transactions", [])]
         normalized = normalizer.normalize_batch(raw_txs, block)
         require_complete_normalization(raw_txs, normalized)
+        validate_transaction_batch(raw_txs, normalized)
 
         all_addresses = set()
         for tx in normalized:

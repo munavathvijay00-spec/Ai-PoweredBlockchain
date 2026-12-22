@@ -37,7 +37,7 @@ def transaction_hashes(block) -> set[str]:
         if raw is None:
             raise ValueError("Canonical block transaction missing hash")
         value = TransactionNormalizer._to_hex_string(raw).lower()
-        if len(value) != 66:
+        if len(value) != 66 or any(c not in "0123456789abcdef" for c in value[2:]):
             raise ValueError("Canonical block contains invalid transaction hash")
         hashes.add(value)
     if len(hashes) != len(block.get("transactions", [])):
@@ -73,6 +73,8 @@ async def record_lineage(db, block) -> None:
             transaction_count=EXCLUDED.transaction_count,
             committed_at=NOW()
         WHERE ingest_block_lineage.block_hash = EXCLUDED.block_hash
+          AND ingest_block_lineage.parent_hash = EXCLUDED.parent_hash
+          AND ingest_block_lineage.transaction_count = EXCLUDED.transaction_count
     """, height, canonical_hash, parent_hash, tx_count)
     row = await db.fetchrow(
         "SELECT block_hash,parent_hash,transaction_count FROM ingest_block_lineage WHERE block_number=$1",
@@ -106,6 +108,8 @@ async def _verified_common_ancestor(db, client, checkpoint: int, max_depth: int)
     floor = max(0, checkpoint - max_depth)
     for height in range(checkpoint - 1, floor - 1, -1):
         canonical = await client.get_block(height, full_transactions=True)
+        if canonical.get("number") != height or not isinstance(canonical.get("transactions"), (list, tuple)):
+            raise ValueError("Incomplete RPC ancestor snapshot")
         canonical_hash = block_hash(canonical["hash"])
         lineage = await db.fetchrow(
             "SELECT block_hash, transaction_count FROM ingest_block_lineage WHERE block_number=$1",
@@ -113,6 +117,8 @@ async def _verified_common_ancestor(db, client, checkpoint: int, max_depth: int)
         )
         if lineage:
             if lineage["block_hash"].lower() == canonical_hash:
+                if len(transaction_hashes(canonical)) != int(lineage["transaction_count"]):
+                    raise RuntimeError("LINEAGE_CONFLICT: ancestor transaction count differs")
                 return height, canonical_hash, "lineage_hash"
             continue
 
@@ -148,7 +154,21 @@ async def recover_shallow_reorg(
     depth = checkpoint_block - ancestor_block
     deleted_transactions = 0
 
+    # Recheck the selected ancestor before opening a write transaction. A
+    # transient provider failure must leave all evidence and the cursor intact.
+    canonical_ancestor = await client.get_block(ancestor_block, full_transactions=True)
+    if (
+        canonical_ancestor.get("number") != ancestor_block
+        or block_hash(canonical_ancestor["hash"]) != ancestor_hash
+        or not isinstance(canonical_ancestor.get("transactions"), (list, tuple))
+    ):
+        raise RuntimeError("REORG_DETECTED: ancestor changed during recovery")
+    hashes = transaction_hashes(canonical_ancestor)
     async with db.transaction():
+        if verification == "exact_transaction_membership" and (
+            not hashes or hashes != await _stored_hashes(db, ancestor_block)
+        ):
+            raise RuntimeError("REORG_DETECTED: ancestor membership changed during recovery")
         # Delete known transaction dependants first. Any unknown restrictive FK will
         # abort the transaction, which is safer than leaving mixed orphan evidence.
         alerts_exists = await db.fetchval("SELECT to_regclass('alerts') IS NOT NULL")
@@ -191,7 +211,6 @@ async def recover_shallow_reorg(
         )
         # Persist the verified ancestor so subsequent reorg recovery no longer
         # needs the transaction-membership bootstrap path.
-        canonical_ancestor = await client.get_block(ancestor_block, full_transactions=True)
         await record_lineage(db, canonical_ancestor)
 
     logger.warning(

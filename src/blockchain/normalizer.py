@@ -2,6 +2,7 @@
 Transaction normalizer.
 Converts raw Web3 data into clean Python dicts for our database.
 """
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Dict, List
@@ -89,3 +90,24 @@ class TransactionNormalizer:
             except Exception as e:
                 logger.warning(f"Skipping malformed tx: {e}")
         return normalized
+
+
+def validate_transaction_batch(raw_txs: List[Dict], normalized: List[Dict]) -> None:
+    """Verify one-to-one transaction identity before the worker writes any rows."""
+    seen = set()
+    for position, (raw, row) in enumerate(zip(raw_txs, normalized, strict=True)):
+        index = raw.get("transactionIndex")
+        if index is not None and (type(index) is not int or index != position):
+            raise ValueError("Transaction position differs from block order")
+        value = raw.get("hash")
+        if not isinstance(value, (str, bytes)):
+            raise ValueError("Transaction hash missing or invalid")
+        expected = TransactionNormalizer._to_hex_string(value).lower()
+        if not re.fullmatch(r"0x[0-9a-f]{64}", expected):
+            raise ValueError("Invalid transaction hash")
+        if not isinstance(row.get("hash"), str) or row["hash"].lower() != expected:
+            raise ValueError("Transaction identity changed during normalization")
+        if expected in seen:
+            raise ValueError("Duplicate transaction hash in block")
+        seen.add(expected)
+        row["hash"] = expected

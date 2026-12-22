@@ -2,6 +2,7 @@
 import time
 from typing import Optional, Dict, List
 from web3 import AsyncWeb3
+from web3.exceptions import TransactionNotFound
 from web3.providers.async_rpc import AsyncHTTPProvider
 from loguru import logger
 from tenacity import retry, stop_after_attempt, wait_exponential
@@ -63,13 +64,17 @@ class BlockchainClient:
         block = await self._observe("eth_getBlockByNumber", request)
         return dict(block)
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def get_transaction(self, tx_hash: str) -> Optional[Dict]:
+        @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10), reraise=True)
         async def request():
-            return await self.w3.eth.get_transaction(tx_hash)
+            try:
+                tx = await self._observe("eth_getTransactionByHash", lambda: self.w3.eth.get_transaction(tx_hash))
+                return dict(tx)
+            except TransactionNotFound:
+                return None
+
         try:
-            tx = await self._observe("eth_getTransactionByHash", request)
-            return dict(tx)
+            return await request()
         except Exception as exc:
             logger.warning(f"Transaction {tx_hash} lookup failed: {type(exc).__name__}")
             return None

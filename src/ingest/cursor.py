@@ -41,6 +41,7 @@ async def save_cursor(db, block_number: int):
         ON CONFLICT (stream) DO UPDATE
         SET last_block = GREATEST(ingest_cursor.last_block, EXCLUDED.last_block),
             updated_at = NOW()
+        WHERE ingest_cursor.block_hash IS NULL
     """, CURSOR_KEY, block_number)
 
 
@@ -92,7 +93,7 @@ async def rewind_cursor_checkpoint(
     """
     validate_block_hash(expected_hash)
     validate_block_hash(ancestor_hash)
-    if ancestor_block >= expected_block:
+    if ancestor_block < 0 or ancestor_block >= expected_block:
         raise ValueError("ancestor must be below the checkpoint being rewound")
     row = await db.fetchrow("""
         UPDATE ingest_cursor

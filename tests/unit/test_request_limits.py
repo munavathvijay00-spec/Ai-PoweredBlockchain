@@ -33,7 +33,8 @@ def middleware(monkeypatch):
     (b"abc", [], 400),
     (b"4", [b"ab"], 400),
 ])
-def test_body_limit_and_replay(middleware, length, chunks, status):
+@pytest.mark.asyncio
+async def test_body_limit_and_replay(middleware, length, chunks, status):
     headers = [] if length is None else [(b"content-length", length)]
     scope = {"type": "http", "method": "POST", "path": "/", "headers": headers}
     pending = list(chunks)
@@ -47,7 +48,7 @@ def test_body_limit_and_replay(middleware, length, chunks, status):
     async def send(message):
         messages.append(message)
 
-    asyncio.run(asyncio.wait_for(middleware(scope, receive, send), 2))
+    await asyncio.wait_for(middleware(scope, receive, send), 2)
     assert messages[0]["status"] == status
     assert b"x-request-id" in dict(messages[0]["headers"])
     if status == 200:
@@ -66,7 +67,8 @@ def test_local_capacity_and_expiry(middleware, monkeypatch):
     assert ("b", "public") not in middleware._buckets
 
 
-def test_redis_timeout_fallback_and_recovery(middleware, monkeypatch):
+@pytest.mark.asyncio
+async def test_redis_timeout_fallback_and_recovery(middleware, monkeypatch):
     monkeypatch.setattr(security, "_REDIS_TIMEOUT", 0.01)
     middleware._redis = MagicMock()
     pipe = middleware._redis.pipeline.return_value
@@ -88,4 +90,4 @@ def test_redis_timeout_fallback_and_recovery(middleware, monkeypatch):
         assert (allowed, source) == (False, "redis")
         assert pipe.expire.call_args.args == (pipe.incr.call_args.args[0], 70)
 
-    asyncio.run(asyncio.wait_for(run(), 2))
+    await asyncio.wait_for(run(), 2)

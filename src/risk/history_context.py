@@ -43,6 +43,10 @@ async def load_recent_activity(db, addresses, before_block: int, *, minutes: int
             "from_address": src,
             "to_address": dst,
         }
+        if src == dst:
+            if src in targets and len(histories[src]) < per_address:
+                histories[src].append({**base, "direction": "self", "counterparty": None})
+            continue
         if src in targets and len(histories[src]) < per_address:
             histories[src].append({**base, "direction": "outgoing", "counterparty": dst})
         if dst in targets and len(histories[dst]) < per_address:

@@ -42,28 +42,28 @@ class RiskScorer:
 
         value_wei = int(tx.get("value", 0) or 0)
         value_eth = value_wei / 10**18
-        if value_eth >= 1000:
+        if value_wei >= 1000 * 10**18:
             score += 40
             factors.append({
                 "factor": "whale_transaction", "points": 40,
                 "reason": f"{value_eth:,.4f} ETH transfer — whale amount tier",
                 "observed_value_wei": str(value_wei),
             })
-        elif value_eth >= 100:
+        elif value_wei >= 100 * 10**18:
             score += 30
             factors.append({
                 "factor": "large_transaction", "points": 30,
                 "reason": f"{value_eth:,.4f} ETH transfer — large amount tier",
                 "observed_value_wei": str(value_wei),
             })
-        elif value_eth >= 10:
+        elif value_wei >= 10 * 10**18:
             score += 20
             factors.append({
                 "factor": "notable_transaction", "points": 20,
                 "reason": f"{value_eth:,.4f} ETH transfer — notable amount tier",
                 "observed_value_wei": str(value_wei),
             })
-        elif value_eth >= 1:
+        elif value_wei >= 1 * 10**18:
             score += 10
             factors.append({
                 "factor": "medium_transaction", "points": 10,
@@ -71,8 +71,8 @@ class RiskScorer:
                 "observed_value_wei": str(value_wei),
             })
 
-        recent = self._recent(address_history)
-        if self._detect_bursty(recent):
+        recent = self._recent(address_history, tx.get("timestamp"), tx.get("hash"))
+        if len(recent) > self.bursty_threshold:
             score += 25
             factors.append({
                 "factor": "bursty_activity",
@@ -112,14 +112,14 @@ class RiskScorer:
             })
 
         outgoing_history = [
-            h for h in address_history
+            h for h in recent
             if h.get("direction") in (None, "outgoing")
         ]
         if outgoing_history:
             values = [int(h.get("value", 0) or 0) for h in outgoing_history]
-            avg_value = sum(values) / len(values)
-            if avg_value > 0 and value_wei > avg_value * 5:
-                multiple = value_wei / avg_value
+            total = sum(values)
+            if total > 0 and value_wei * len(values) > total * 5:
+                multiple = value_wei * len(values) / total
                 score += 10
                 factors.append({
                     "factor": "unusual_value",
@@ -127,6 +127,8 @@ class RiskScorer:
                     "reason": f"Transfer value is {multiple:.2f}x the sender's recent retained outgoing average",
                     "observed_multiple": round(multiple, 2),
                     "comparison_count": len(values),
+                    "comparison_total_wei": str(total),
+                    "observed_value_wei": str(value_wei),
                 })
 
         # A zero-value native transaction is common for contract calls and
@@ -141,22 +143,28 @@ class RiskScorer:
 
         return {"score": min(score, 100), "factors": factors}
 
-    def _recent(self, history: List[Dict]) -> List[Dict]:
-        if not history:
-            return []
-        now = datetime.now(timezone.utc)
-        window_start = now - self.bursty_window
+    def _recent(self, history: List[Dict], as_of=None, current_hash=None) -> List[Dict]:
+        """Use each retained transfer once, relative to the transaction being scored."""
+        end = as_of if isinstance(as_of, datetime) else datetime.now(timezone.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+        start = end - self.bursty_window
+        seen = {str(current_hash).lower()} if current_hash else set()
         recent = []
         for item in history:
             timestamp = item.get("timestamp")
-            if timestamp is None:
-                # Preserve compatibility with older in-memory callers while not
-                # treating missing timestamps as fresh production evidence.
+            if not isinstance(timestamp, datetime):
                 continue
             if timestamp.tzinfo is None:
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
-            if timestamp >= window_start:
-                recent.append(item)
+            if not start <= timestamp <= end:
+                continue
+            identity = str(item.get("hash") or "").lower()
+            if identity:
+                if identity in seen:
+                    continue
+                seen.add(identity)
+            recent.append({**item, "timestamp": timestamp})
         return recent
 
     def _detect_bursty(self, history: List[Dict]) -> bool:
@@ -169,7 +177,7 @@ class RiskScorer:
         return len(recent) > self.bursty_threshold
 
     def _ping_pong_evidence(self, history: List[Dict]):
-        directional = [h for h in history if h.get("direction") and h.get("counterparty")]
+        directional = [h for h in history if h.get("direction") in ("incoming", "outgoing") and h.get("counterparty")]
         if not directional:
             return None
         by_counterparty = defaultdict(list)
@@ -179,10 +187,13 @@ class RiskScorer:
             incoming = sum(1 for item in items if item.get("direction") == "incoming")
             outgoing = sum(1 for item in items if item.get("direction") == "outgoing")
             ordered = sorted(items, key=lambda item: item.get("timestamp") or datetime.min.replace(tzinfo=timezone.utc))
-            changes = sum(
-                1 for previous, current in zip(ordered, ordered[1:])
-                if previous.get("direction") != current.get("direction")
-            )
+            # Tied block timestamps cannot prove an ordering within a block.
+            by_time = defaultdict(set)
+            for item in ordered:
+                if item.get("timestamp") is not None:
+                    by_time[item["timestamp"]].add(item["direction"])
+            directions = [next(iter(group)) for group in by_time.values() if len(group) == 1]
+            changes = sum(a != b for a, b in zip(directions, directions[1:]))
             if incoming >= 2 and outgoing >= 2 and changes >= 3:
                 return {
                     "counterparty": counterparty,

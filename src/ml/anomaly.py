@@ -17,7 +17,7 @@ from sklearn.preprocessing import RobustScaler
 MIN_SAMPLE_SIZE = 100
 MAX_SAMPLE_SIZE = 3000
 MODEL_NAME = "retained_behavior_isolation_forest"
-MODEL_VERSION = 1
+MODEL_VERSION = 2
 
 
 def _safe_float(value: Any) -> float:
@@ -131,7 +131,11 @@ async def transaction_anomaly(db, tx_hash: str, limit: int = MAX_SAMPLE_SIZE) ->
     model.fit(scaled)
     raw_scores = -model.score_samples(scaled)  # larger => more unusual
     target_score = float(raw_scores[index])
-    percentile = float(np.mean(raw_scores <= target_score))
+    # Mid-distribution rank gives identical observations equal treatment.
+    # With no variation every transaction sits at the median.
+    lower = int(np.count_nonzero(raw_scores < target_score))
+    tied = int(np.count_nonzero(raw_scores == target_score))
+    percentile = (lower + 0.5 * tied) / len(raw_scores)
     band = "high" if percentile >= 0.95 else "elevated" if percentile >= 0.80 else "typical"
     return {
         "available": True,
@@ -141,6 +145,8 @@ async def transaction_anomaly(db, tx_hash: str, limit: int = MAX_SAMPLE_SIZE) ->
         "sample_size": len(rows),
         "anomaly_percentile": round(percentile, 6),
         "anomaly_band": band,
+        "percentile_method": "mid_distribution",
+        "equal_score_count": tied,
         "raw_anomaly_score": round(target_score, 6),
         "features": [
             "value_eth_log", "gas_used_log", "gas_price_gwei_log",

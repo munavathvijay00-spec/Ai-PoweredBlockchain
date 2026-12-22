@@ -16,6 +16,11 @@ def sample_tx(i):
 @pytest.mark.asyncio
 async def test_bulk_insert_reports_actual_rows_with_conflicts():
     db = AsyncMock()
+    # The second transfer already exists with identical provenance.
+    db.fetch.return_value = [{
+        "hash": sample_tx(2)["hash"], "block_number": 123,
+        "from_address_id": 1, "to_address_id": 2, "value": 1,
+    }]
     db.execute.return_value = "INSERT 0 1"
     repo = TransactionRepository(db, None)
     addr_map = {"0x" + "a" * 40: 1, "0x" + "b" * 40: 2}

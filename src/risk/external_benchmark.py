@@ -17,7 +17,7 @@ from typing import Any, Dict
 import httpx
 from loguru import logger
 
-from src.risk.evaluation import evaluate_predictions
+from src.risk.evaluation import binary_label, evaluate_predictions
 from src.risk.threshold_diagnostics import threshold_diagnostics
 from src.risk.evidence_v2 import assess_evidence
 
@@ -78,10 +78,8 @@ def _normalize_row(item: Dict[str, Any], expected_label: int | None = None) -> D
         return None
     tx_hash = str(row.get("tx_hash") or "").lower()
     try:
-        label = int(row.get("label"))
+        label = binary_label(row.get("label"))
     except (TypeError, ValueError):
-        return None
-    if label not in (0, 1):
         return None
     if expected_label is not None and label != expected_label:
         return None
@@ -178,7 +176,7 @@ async def _fetch_rows_page(offset: int, length: int = 100) -> tuple[list[Dict[st
 
 def _add_rows(buckets: dict[int, list[Dict[str, Any]]], seen: set[str], rows, per_class: int) -> None:
     for row in rows:
-        label = int(row["label"])
+        label = binary_label(row["label"])
         tx_hash = row["tx_hash"]
         if tx_hash in seen or len(buckets[label]) >= per_class:
             continue
@@ -341,7 +339,7 @@ async def evaluate_external_benchmark(db, scorer, threshold: int = 20) -> Dict[s
             prediction = "abstain"
         evaluation_rows.append({
             "case_id": f"{SOURCE_NAME}:{row['source_row_idx']}",
-            "label": int(row["label"]),
+            "label": binary_label(row["label"]),
             "prediction": prediction,
         })
     metrics = evaluate_predictions(evaluation_rows)
@@ -386,7 +384,7 @@ async def external_threshold_sensitivity(db, scorer) -> Dict[str, Any]:
         assessment = assess_evidence(result.get("factors") or [], tx_hash=row["tx_hash"])
         cases.append({
             "case_id": f"{SOURCE_NAME}:{row['source_row_idx']}",
-            "label": int(row["label"]),
+            "label": binary_label(row["label"]),
             "score": int(result.get("score") or 0),
             "usable_evidence": assessment.get("assessment") != "insufficient_evidence",
         })

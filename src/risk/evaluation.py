@@ -18,6 +18,11 @@ def _binary(value, field):
     return int(value)
 
 
+def binary_label(value):
+    """Validate before any conversion so invalid labels cannot be truncated."""
+    return _binary(value, "label")
+
+
 def _ratio(num, den):
     return num / den if den else None
 
@@ -43,7 +48,7 @@ def evaluate_predictions(rows):
         if not _CASE_ID.search(case_id) or case_id in seen:
             raise ValueError("case_id must be nonempty and unique")
         seen.add(case_id)
-        label = _binary(row["label"], "label")
+        label = binary_label(row["label"])
         raw_prediction = row["prediction"]
         if not ((type(raw_prediction) is int and raw_prediction in (0, 1)) or
                 (type(raw_prediction) is str and raw_prediction in ("0", "1", "abstain"))):
@@ -75,6 +80,11 @@ def evaluate_predictions(rows):
         "specificity": _ratio(tn, decided_negative_labels),
         "f1": _ratio(2 * tp, 2 * tp + fp + operational_fn),
         "accuracy": _ratio(tp + tn, total),
+        "decided_accuracy": _ratio(tp + tn, decided),
+        "decided_recall": _ratio(tp, tp + fn),
+        "positive_decision_coverage": _ratio(tp + fn, positive_support),
+        "negative_decision_coverage": _ratio(tn + fp, negative_support),
+        "missed_alerts": operational_fn,
         "decision_coverage": _ratio(decided, total),
         "false_positive_rate": _ratio(fp, decided_negative_labels),
         "false_negative_rate": _ratio(operational_fn, positive_support),
@@ -83,10 +93,12 @@ def evaluate_predictions(rows):
         "observed_positive_fraction": _ratio(positive_support, total),
         "predicted_positive_fraction": _ratio(predicted_positive, total),
         "confidence_intervals_95": {
+            "decided_accuracy": wilson_interval(tp + tn, decided),
+            "decision_coverage": wilson_interval(decided, total),
             "precision": wilson_interval(tp, predicted_positive),
             "recall": wilson_interval(tp, positive_support),
             "false_positive_rate": wilson_interval(fp, decided_negative_labels),
         },
         "calibrated": False,
-        "note": "Valid only for an independently labelled, representative holdout set. Abstentions are explicit and positive abstentions count as missed alerts for recall.",
+        "note": "Valid only for an independently labelled, representative holdout set. Accuracy includes all cases. Decided accuracy and false positive rate exclude abstentions. Abstentions are explicit and positive abstentions count as missed alerts for recall.",
     }

@@ -11,7 +11,7 @@ from collections import defaultdict
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.api.dependencies import get_transaction_repo
 from src.database.repositories import TransactionRepository
@@ -21,7 +21,7 @@ from src.metrics import (
     risk_benchmark_coverage,
     risk_benchmark_sample_size,
 )
-from src.risk.evaluation import evaluate_predictions
+from src.risk.evaluation import binary_label, evaluate_predictions
 from src.risk.evidence_v2 import assess_evidence
 from src.risk.external_benchmark import (
     evaluate_external_benchmark,
@@ -50,6 +50,12 @@ class DetectionLabelInput(BaseModel):
     label_source: str = Field(min_length=2, max_length=120)
     label_reference: str = Field(min_length=2, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
+
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def validate_label(cls, value):
+        return binary_label(value)
 
 
 async def require_evaluation_key(x_api_key: str | None = Header(default=None)):
@@ -84,6 +90,8 @@ def _publication_gate(metrics):
     sample_size = int(metrics.get("sample_size") or 0)
     positive_support = int(metrics.get("positive_support") or 0)
     negative_support = int(metrics.get("negative_support") or 0)
+    if metrics.get("decided_cases") == 0:
+        reasons.append("no_decisions")
     if sample_size < MIN_PUBLISHABLE_CASES:
         reasons.append(f"sample_size_below_{MIN_PUBLISHABLE_CASES}")
     if positive_support < MIN_PUBLISHABLE_CLASS_SUPPORT:
@@ -99,16 +107,16 @@ def _publication_gate(metrics):
 
 
 def _publish(metrics):
-    gate = metrics.get("publication_gate") or _publication_gate(metrics)
-    if not gate.get("publishable"):
-        return
-    risk_benchmark_sample_size.set(metrics["sample_size"])
-    if metrics.get("precision") is not None:
-        risk_benchmark_precision.set(metrics["precision"])
-    if metrics.get("recall") is not None:
-        risk_benchmark_recall.set(metrics["recall"])
-    if metrics.get("decision_coverage") is not None:
-        risk_benchmark_coverage.set(metrics["decision_coverage"])
+    gate = _publication_gate(metrics)
+    # Do not carry a previous run's precision into a run with zero alerts.
+    for gauge, key in (
+        (risk_benchmark_sample_size, "sample_size"),
+        (risk_benchmark_precision, "precision"),
+        (risk_benchmark_recall, "recall"),
+        (risk_benchmark_coverage, "decision_coverage"),
+    ):
+        value = metrics.get(key) if gate["publishable"] else None
+        gauge.set(float("nan") if value is None else value)
 
 
 def _normalize_label(item: DetectionLabelInput):
@@ -190,7 +198,7 @@ async def latest_evaluation(repo: TransactionRepository = Depends(get_transactio
     metrics = row.get("metrics") or {}
     if isinstance(metrics, str):
         metrics = json.loads(metrics)
-    gate = metrics.get("publication_gate") or _publication_gate(metrics)
+    gate = _publication_gate(metrics)
     metrics["publication_gate"] = gate
     _publish(metrics)
     return {
@@ -292,7 +300,7 @@ async def run_evaluation(
 
     conflicts = [
         tx_hash for tx_hash, tx_rows in grouped.items()
-        if len({int(row["label"]) for row in tx_rows}) > 1
+        if len({binary_label(row["label"]) for row in tx_rows}) > 1
     ]
     if conflicts:
         raise HTTPException(
@@ -352,7 +360,7 @@ async def run_evaluation(
         """
         INSERT INTO detection_evaluations (
             evaluator_version, threshold, sample_size, metrics, label_sources
-        ) VALUES ('chainscope-eval-v4',$1,$2,$3::jsonb,$4::jsonb)
+        ) VALUES ('chainscope-eval-v5',$1,$2,$3::jsonb,$4::jsonb)
         RETURNING id
         """,
         threshold,

@@ -211,12 +211,13 @@ class TransactionRepository:
         if not hashes:
             return 0
 
-        existing = await self.db.fetch("""
+        lookup = """
             SELECT t.hash, t.block_number, t.from_address_id, t.to_address_id,
                    t.value
             FROM transactions t
             WHERE t.hash = ANY($1::text[])
-        """, hashes)
+        """
+        existing = await self.db.fetch(lookup, hashes)
         incoming = {}
         for h, b, src, dst, value in zip(
             hashes, block_numbers, from_ids, to_ids, values
@@ -263,6 +264,17 @@ class TransactionRepository:
             raise RuntimeError(f'Unexpected PostgreSQL INSERT result: {result!r}') from exc
         if inserted < 0 or inserted > len(hashes):
             raise RuntimeError(f'Invalid inserted row count: {inserted} of {len(hashes)}')
+        # A competing writer can win between SELECT and ON CONFLICT. Recheck
+        # the committed facts before the worker scores rows or saves a cursor.
+        if inserted != len(hashes) - len(existing):
+            persisted = await self.db.fetch(lookup, hashes)
+            observed = {
+                row["hash"]: (int(row["block_number"]), int(row["from_address_id"]),
+                              int(row["to_address_id"]), int(row["value"]))
+                for row in persisted
+            }
+            if observed != incoming:
+                raise RuntimeError("TRANSACTION_PROVENANCE_CONFLICT: concurrent batch changed transfer facts")
         return inserted
 
     async def bulk_update_risk_scores(self, scores: list) -> int:

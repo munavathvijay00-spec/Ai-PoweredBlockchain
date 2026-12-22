@@ -3,7 +3,7 @@
 Diagnostic only: no threshold optimization, calibration, or policy changes are
 made from these results. Report both selective and end-to-end performance.
 """
-from src.risk.evaluation import evaluate_predictions
+from src.risk.evaluation import binary_label, evaluate_predictions
 
 
 def threshold_diagnostics(cases, thresholds=(20, 40, 80)):
@@ -14,13 +14,15 @@ def threshold_diagnostics(cases, thresholds=(20, 40, 80)):
     ids = [str(case["case_id"]) for case in cases]
     if len(set(ids)) != len(ids) or any(not value for value in ids):
         raise ValueError("Independent case identifiers must be non-empty and unique")
-    if any(int(case["label"]) not in (0, 1) for case in cases):
-        raise ValueError("Labels must be binary")
+    for case in cases:
+        binary_label(case["label"])
+        if type(case["usable_evidence"]) is not bool:
+            raise ValueError("usable_evidence must be a boolean")
     if any(isinstance(case["score"], bool) or not 0 <= float(case["score"]) <= 100 for case in cases):
         raise ValueError("Scores must be within 0..100")
     findings = []
     for threshold in thresholds:
-        if not 0 <= int(threshold) <= 100:
+        if type(threshold) is not int or not 0 <= threshold <= 100:
             raise ValueError("Invalid threshold")
         rows = [{
             "case_id": case["case_id"],

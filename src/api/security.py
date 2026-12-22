@@ -64,8 +64,8 @@ class AbuseProtectionMiddleware(BaseHTTPMiddleware):
         self._redis = Redis.from_url(redis_url, encoding="utf-8", decode_responses=True) if redis_url else None
 
     def _ip_key(self, request: Request) -> str:
-        forwarded = request.headers.get("x-forwarded-for")
-        raw = forwarded.split(",", 1)[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+        # Trust only the ASGI server client identity, not raw forwarding headers.
+        raw = request.client.host if request.client else "unknown"
         return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
     def _identity(self, request: Request) -> tuple[str, bool]:

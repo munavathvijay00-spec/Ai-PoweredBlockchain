@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test:component": "node tests/transaction-list-component.mjs",
+    "test:component": "node tests/transaction-list-component.mjs && node --test tests/analyst-session.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

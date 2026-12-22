@@ -1,28 +1,14 @@
 /** API client for the Blockchain Intelligence backend. */
-const configuredBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const configuredBase = (import.meta.env?.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const API_BASE = configuredBase
   ? `${configuredBase}${configuredBase.endsWith('/api') ? '' : '/api'}`
   : '/api';
 
-// Legacy tab credential helpers remain for the old hidden AnalystReviewPanel only.
-// Case Management no longer uses browser storage for credentials.
-function analystCredential() {
-  return sessionStorage.getItem('chainscope_analyst_credential') || '';
-}
-
-export function setAnalystCredential(value) {
-  const token = String(value || '').trim();
-  if (token) sessionStorage.setItem('chainscope_analyst_credential', token);
-  else sessionStorage.removeItem('chainscope_analyst_credential');
-}
-
-export function hasAnalystCredential() {
-  return Boolean(analystCredential());
-}
-
-function authHeaders(headers = {}) {
-  const credential = analystCredential();
-  return credential ? { ...headers, Authorization: `Bearer ${credential}` } : headers;
+// Remove keys left by older tabs even when browser storage is restricted.
+try {
+  globalThis.sessionStorage?.removeItem('chainscope_analyst_credential');
+} catch {
+  // Cookie sessions work independently of Web Storage.
 }
 
 async function request(path, timeoutMs = 12000, options = {}) {
@@ -62,18 +48,17 @@ async function request(path, timeoutMs = 12000, options = {}) {
   }
 }
 
-function jsonOptions(payload, privileged = false) {
-  const headers = privileged ? authHeaders({ 'Content-Type': 'application/json' }) : { 'Content-Type': 'application/json' };
+function jsonOptions(payload) {
+  const headers = { 'Content-Type': 'application/json' };
   return { method: 'POST', headers, body: JSON.stringify(payload) };
 }
 
 function viewerOptions(method = 'GET') {
-  return { method, headers: authHeaders() };
+  return { method };
 }
 
 let viewerSessionPromise = null;
 async function ensureViewerSession() {
-  if (analystCredential()) return;
   if (!viewerSessionPromise) {
     viewerSessionPromise = request('/session/viewer', 8000, { method: 'POST' })
       .catch(error => {
@@ -121,9 +106,9 @@ export const api = {
   getAddressBrowser: options => request(`/address-browser?${addressParams(options)}`, 20000),
   getTransaction: hash => request(`/transactions/${encodeURIComponent(hash)}`),
   getAnalystReview: hash => request(`/analyst/transactions/${encodeURIComponent(hash)}`),
-  saveAnalystReview: (hash, payload) => request(`/analyst/transactions/${encodeURIComponent(hash)}`, 12000, jsonOptions(payload, true)),
-  saveClusterReview: payload => request('/analyst/clusters/review', 30000, jsonOptions(payload, true)),
-  recordAnalystEvent: (hash, payload) => request(`/analyst/transactions/${encodeURIComponent(hash)}/events`, 12000, jsonOptions(payload, true)),
+  saveAnalystReview: (hash, payload) => request(`/analyst/transactions/${encodeURIComponent(hash)}`, 12000, jsonOptions(payload)),
+  saveClusterReview: payload => request('/analyst/clusters/review', 30000, jsonOptions(payload)),
+  recordAnalystEvent: (hash, payload) => request(`/analyst/transactions/${encodeURIComponent(hash)}/events`, 12000, jsonOptions(payload)),
   getAnalystAudit: (hash, limit = 100) => request(`/analyst/transactions/${encodeURIComponent(hash)}/audit?limit=${limit}`),
   getTransactionEvents: hash => request(`/transactions/${encodeURIComponent(hash)}/events`),
   getReceiptEvidence: hash => request(`/wallets/tx/${encodeURIComponent(hash)}/receipt-evidence`, 20000),
@@ -152,7 +137,7 @@ export const api = {
   askWallet: async (address, question, previous, useProvider) => {
     await ensureViewerSession();
     return request(`/wallets/${encodeURIComponent(address)}/question`, 20000, {
-      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
+      method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({question,previous,use_provider:useProvider})
     });
   },
@@ -165,9 +150,9 @@ export const api = {
   clearAnalystSession: () => request('/session/analyst', 8000, { method: 'DELETE' }),
   listCases: (status = '') => request(`/analyst/cases${status ? `?status=${encodeURIComponent(status)}` : ''}`, 15000, viewerOptions()),
   getCase: caseId => request(`/analyst/cases/${encodeURIComponent(caseId)}`, 15000, viewerOptions()),
-  createCase: payload => request('/analyst/cases', 15000, jsonOptions(payload, true)),
-  addCaseItem: (caseId, payload) => request(`/analyst/cases/${encodeURIComponent(caseId)}/items`, 15000, jsonOptions(payload, true)),
-  updateCase: (caseId, payload) => request(`/analyst/cases/${encodeURIComponent(caseId)}/state`, 15000, jsonOptions(payload, true)),
+  createCase: payload => request('/analyst/cases', 15000, jsonOptions(payload)),
+  addCaseItem: (caseId, payload) => request(`/analyst/cases/${encodeURIComponent(caseId)}/items`, 15000, jsonOptions(payload)),
+  updateCase: (caseId, payload) => request(`/analyst/cases/${encodeURIComponent(caseId)}/state`, 15000, jsonOptions(payload)),
   getCaseReport: caseId => request(`/analyst/cases/${encodeURIComponent(caseId)}/report`, 20000, viewerOptions()),
   getCaseBundle: caseId => request(`/analyst/cases/${encodeURIComponent(caseId)}/bundle`, 25000, viewerOptions()),
 };

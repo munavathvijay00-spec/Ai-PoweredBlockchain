@@ -18,7 +18,7 @@ class Database:
     Why a pool?
     - Creating a new connection takes ~50ms — too slow per query
     - A pool keeps connections ready for reuse
-    - min_size=5: always keep 5 ready
+    - min_size=1: open one initial connection
     - max_size=20: never exceed 20 concurrent connections
     """
     
@@ -33,7 +33,8 @@ class Database:
         try:
             self.pool = await asyncpg.create_pool(
                 self.dsn,
-                min_size=5,
+                min_size=1,
+                timeout=10,
                 max_size=20,
                 command_timeout=60,
             )
@@ -45,7 +46,9 @@ class Database:
             
             return True
         except Exception as e:
-            logger.exception(f"❌ Database connection failed: {e}")
+            if getattr(e, "sqlstate", None) == "53000":
+                logger.warning("PostgreSQL resource limit (53000). Check Neon transfer and compute usage.")
+            logger.warning("Database connection failed ({})", type(e).__name__)
             return False
     
     @asynccontextmanager
@@ -113,7 +116,12 @@ async def get_db() -> Database:
     global _db
     if _db is None:
         candidate = Database()
-        if not await candidate.connect() or candidate.pool is None:
+        try:
+            connected = await candidate.connect()
+        except BaseException:
+            await candidate.close()
+            raise
+        if not connected or candidate.pool is None:
             # Never publish a disconnected singleton: callers must not proceed
             # with ingestion or checkpoint writes on a failed DB startup.
             await candidate.close()
@@ -128,3 +136,4 @@ async def close_db():
     if _db:
         await _db.close()
         _db = None
+

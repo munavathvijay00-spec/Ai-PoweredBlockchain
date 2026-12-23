@@ -3,6 +3,7 @@ API route handlers.
 Each function handles one HTTP endpoint.
 """
 import json
+from src.api.availability import Snapshot
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.api.models import (
@@ -190,15 +191,23 @@ async def list_flagged(
     )
 
 
+_stats_snapshot = Snapshot(ttl=30)
+
+
 @router.get("/stats", response_model=StatsResponse)
 async def get_stats(
     tx_repo: TransactionRepository = Depends(get_transaction_repo),
     addr_repo: AddressRepository = Depends(get_address_repo),
 ):
-    total_txs = await tx_repo.count()
+    return await _stats_snapshot.read(lambda: _load_stats(tx_repo, addr_repo))
+
+
+async def _load_stats(tx_repo, addr_repo):
+
     total_addrs = await addr_repo.count()
     stats = await tx_repo.db.fetchrow("""
         SELECT
+            COUNT(*) AS total_txs,
             COALESCE(AVG(risk_score), 0) AS avg_score,
             COALESCE(MAX(risk_score), 0) AS max_score,
             COUNT(*) FILTER (WHERE risk_score >= $1) AS flagged,
@@ -216,7 +225,7 @@ async def get_stats(
     """, FLAGGED_THRESHOLD, HIGH_RISK_THRESHOLD, CRITICAL_THRESHOLD)
 
     return StatsResponse(
-        total_transactions=total_txs,
+        total_transactions=int(stats["total_txs"]),
         total_addresses=total_addrs,
         flagged_transactions=int(stats['flagged']),
         flagged_threshold=FLAGGED_THRESHOLD,

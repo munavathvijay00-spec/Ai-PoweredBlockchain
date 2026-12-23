@@ -7,7 +7,8 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Response, Request
+from src.api.availability import supervise
+from fastapi import Depends, HTTPException, FastAPI, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
@@ -193,20 +194,22 @@ async def _run_flagship_once(db):
         logger.exception("Flagship startup run failed case={} error_type={}", case_id, type(exc).__name__)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    logger.info("Starting Blockchain Intelligence API")
-    db = await get_db()
-    db_health_up.set(1)
+def _start_jobs(db):
     current_settings = get_settings()
-    background_tasks = [
-        asyncio.create_task(_refresh_verified_intelligence(db)),
-        asyncio.create_task(_prepare_ai_and_benchmark(db)),
-        asyncio.create_task(_verify_grounded_ai_runtime(db)),
-    ]
+    background_tasks = []
+    if os.getenv("CHAINSCOPE_STARTUP_ENRICHMENT", "true").lower() in {"true", "1", "yes"}:
+        background_tasks.extend([
+            asyncio.create_task(_refresh_verified_intelligence(db)),
+            asyncio.create_task(_prepare_ai_and_benchmark(db)),
+            asyncio.create_task(_verify_grounded_ai_runtime(db)),
+        ])
     if os.getenv("CHAINSCOPE_LIVE_INGESTION", "false").strip().lower() in {"1", "true", "yes"}:
         from src.ingest.loop import ingest_loop
-        background_tasks.append(asyncio.create_task(ingest_loop(interval_seconds=15)))
+        try:
+            interval = max(15, int(os.getenv("CHAINSCOPE_INGEST_INTERVAL_SECONDS", "60")))
+        except ValueError:
+            interval = 60
+        background_tasks.append(asyncio.create_task(ingest_loop(interval_seconds=interval)))
         logger.info("Live ingestion scheduled while API instance is awake; free instances may sleep")
     if not os.getenv("CHAINSCOPE_LIVE_INGESTION", "false").strip().lower() in {"1", "true", "yes"} and os.getenv("CHAINSCOPE_DEMO_REFRESH_ON_STARTUP", "false").strip().lower() in {"1", "true", "yes"}:
         from src.ingest.demo_refresh import safe_startup_demo_refresh
@@ -220,22 +223,31 @@ async def lifespan(app: FastAPI):
     if os.getenv("RUN_FLAGSHIP_ON_STARTUP", "false").strip().lower() in {"1", "true", "yes"}:
         background_tasks.append(asyncio.create_task(_run_flagship_once(db)))
         logger.info("Flagship startup execution enabled")
-    logger.info("API ready")
+    return background_tasks
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    def publish(ready):
+        app.state.db_ready = ready
+        db_health_up.set(int(ready))
+
+    publish(False)
+    app.state.demand = asyncio.Event()
+    monitor = asyncio.create_task(supervise(get_db, _start_jobs, publish, app.state.demand))
     try:
         yield
     finally:
-        logger.info("Shutting down")
-        for task in background_tasks:
-            if not task.done():
-                task.cancel()
-        for task in background_tasks:
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                pass
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
         await close_db()
+
+
+async def require_database(request: Request):
+    request.app.state.demand.set()
+    if not request.app.state.db_ready:
+        raise HTTPException(503, "Database temporarily unavailable",
+                            headers={"Retry-After": "30", "Cache-Control": "no-store"})
 
 
 app = FastAPI(title="Blockchain Intelligence API", description="Evidence-grounded Ethereum intelligence", version="1.11.0", lifespan=lifespan)
@@ -283,13 +295,29 @@ for api_router in [
     readiness_router, forensic_router, investigator_router, flagship_router, browse_router,
     analyst_router, address_router, robustness_router,
 ]:
-    app.include_router(api_router)
+    app.include_router(api_router, dependencies=[Depends(require_database)])
 
 
 @app.get("/", response_model=HealthResponse, tags=["health"])
 async def root():
     current = get_settings()
-    return HealthResponse(status="operational", service="Blockchain Intelligence Platform", version="1.11.0", database=current.postgres_db, blockchain="ethereum-mainnet")
+    return HealthResponse(status="operational" if app.state.db_ready else "degraded", service="Blockchain Intelligence Platform", version="1.11.0", database=current.postgres_db, blockchain="ethereum-mainnet")
+
+
+@app.get("/live")
+async def live():
+    return {"status": "alive"}
+
+
+@app.get("/ready", dependencies=[Depends(require_database)])
+async def ready():
+    return {"status": "ready"}
+
+
+@app.get("/demo/stats")
+async def demo_stats():
+    return {"source": "synthetic", "live": False, "label": "Sample data only",
+            "total_transactions": 120, "total_addresses": 45, "flagged_transactions": 8}
 
 
 @app.get("/metrics", tags=["monitoring"])
